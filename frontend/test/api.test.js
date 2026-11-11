@@ -35,6 +35,17 @@ test('thiếu token vận hành không fallback sang token Customer', async () =
   assert.equal(calls[0].options.headers.Authorization, undefined);
 });
 
+test('tải CSV dùng token vận hành, giữ Blob và xử lý lỗi hết phiên riêng',async () => {
+  saveToken('customer-token'); saveToken('ops-token','operations');
+  const blob = new Blob(['CSV']);
+  global.fetch = async (url,options) => { calls.push({ url,options }); return { ok: true,blob: async () => blob }; };
+  assert.equal(await operationsApi.download('/manage/reports/revenue?format=csv'),blob);
+  assert.equal(calls[0].options.headers.Authorization,'Bearer ops-token');
+  global.fetch = async () => ({ ok: false,status: 401,json: async () => ({ message: 'Hết phiên' }) });
+  await assert.rejects(operationsApi.download('/manage/reports/revenue?format=csv'),/Hết phiên/);
+  assert.deepEqual(events,['auth:expired:operations']);
+});
+
 test('401 của cổng vận hành chỉ báo hết phiên vận hành', async () => {
   saveToken('customer-token'); saveToken('ops-token', 'operations');
   global.fetch = async () => ({ ok: false, status: 401, json: async () => ({ message: 'Phiên không hợp lệ.' }) });

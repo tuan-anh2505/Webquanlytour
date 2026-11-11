@@ -4,7 +4,7 @@ function createMailJob(options = {}) {
   const scheduler = require('./bookingExpiryJob').createBookingExpiryJob({
     expire: () => require('../services/mailService').flush({ limit: 10, shouldStop: () => stopping }),
     intervalMs: Number(process.env.MAIL_INTERVAL_MS || 15000),
-    onError: error => console.error(JSON.stringify({ job: 'mail-delivery', code: error.code || error.name })),
+    onError: error => require('../services/monitoringService').recordError({ method: 'JOB', route: 'mail-delivery', code: error.code || error.name }),
     ...options
   });
   return {

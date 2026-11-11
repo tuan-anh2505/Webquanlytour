@@ -27,7 +27,7 @@ function validateEnvironment() {
   }
   const internalPath = getInternalAuthPath();
   if (!/^\/api\/[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/.test(internalPath) ||
-      /^\/api\/(auth|manage|tours|categories|company|bookings|payments|health|articles|search|wishlist|reviews|notifications|site-config)(\/|$)/.test(internalPath)) {
+      /^\/api\/(auth|manage|tours|categories|company|bookings|payments|health|home|articles|search|wishlist|reviews|notifications|site-config)(\/|$)/.test(internalPath)) {
     throw new Error('INTERNAL_AUTH_PATH cần là đường dẫn /api/... riêng, không trùng namespace hiện có.');
   }
   buildInternalAllowList();
@@ -77,6 +77,9 @@ function validateEnvironment() {
     }
   }
   const origins = getAllowedOrigins();
+  if (process.env.BACKUP_INTERVAL_HOURS && (!Number.isInteger(Number(process.env.BACKUP_INTERVAL_HOURS)) || Number(process.env.BACKUP_INTERVAL_HOURS) < 1 || Number(process.env.BACKUP_INTERVAL_HOURS) > 168)) throw new Error('BACKUP_INTERVAL_HOURS cần từ 1 đến 168 giờ.');
+  if (process.env.BACKUP_ENCRYPTION_KEY && !/^[a-f0-9]{64}$/i.test(process.env.BACKUP_ENCRYPTION_KEY)) throw new Error('BACKUP_ENCRYPTION_KEY cần 64 ký tự hex.');
+  if (process.env.NODE_ENV === 'production' && process.env.BACKUP_INTERVAL_HOURS && !process.env.BACKUP_ENCRYPTION_KEY) throw new Error('Backup định kỳ production cần BACKUP_ENCRYPTION_KEY.');
   if (!origins.length) throw new Error('PUBLIC_ORIGIN cần ít nhất một origin hợp lệ.');
   for (const origin of origins) {
     const parsed = new URL(origin);

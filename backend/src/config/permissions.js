@@ -18,7 +18,10 @@ const PERMISSIONS = Object.freeze([
   { key: 'articles.read', label: 'Xem quản lý bài viết/tin tức' },
   { key: 'articles.write', label: 'Biên tập và xuất bản bài viết' },
   { key: 'reviews.read', label: 'Xem hàng đợi đánh giá' },
-  { key: 'reviews.write', label: 'Kiểm duyệt đánh giá' }
+  { key: 'reviews.write', label: 'Kiểm duyệt đánh giá' },
+  { key: 'reports.read', label: 'Xem và xuất báo cáo doanh thu' },
+  { key: 'logs.read', label: 'Xem nhật ký thao tác hệ thống' },
+  { key: 'system.read', label: 'Xem giám sát lỗi và trạng thái backup' }
 ]);
 const PERMISSION_KEYS = Object.freeze(PERMISSIONS.map((permission) => permission.key));
 

@@ -24,6 +24,8 @@ if (process.env.TRUSTED_PROXY_CIDRS) {
   app.set('trust proxy', process.env.TRUSTED_PROXY_CIDRS.split(',').map(value => value.trim()).filter(Boolean));
 }
 app.use(securityHeaders);
+app.use(require('./services/monitoringService').observe);
+app.use(require('./middlewares/audit').auditOperations);
 app.use(cors({
   origin(origin, callback) {
     if (!origin || getAllowedOrigins().includes(origin)) return callback(null, true);
@@ -68,6 +70,7 @@ app.use(`${internalPath}/login`, createRateLimiter({
 }));
 app.use(internalPath, internalAuthRoutes);
 app.use('/api/manage', internalNetwork);
+app.use('/api/manage', require('./routes/operationRoutes'));
 app.use('/api/manage/users', userRoutes);
 app.use('/api/bookings', paymentRoutes.bookingPaymentRouter);
 app.use('/api/bookings', bookingRoutes.customerRouter);

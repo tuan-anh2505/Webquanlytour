@@ -22,7 +22,7 @@ function endpoint(path, portal) {
 }
 
 /** Gửi JSON với token đúng phạm vi và báo lỗi phiên riêng, không ghi JWT vào log. */
-async function request(path, { method = 'GET', body, signal, headers = {} } = {}, portal = 'customer') {
+async function request(path, { method = 'GET', body, signal, headers = {}, responseType = 'json' } = {}, portal = 'customer') {
   const token = getToken(portal);
   // Chỉ nhận header nghiệp vụ đã biết; caller không thể ghi đè Authorization để trộn hai phiên.
   const idempotencyKey = Object.entries(headers).find(([key]) => key.toLowerCase() === 'idempotency-key')?.[1];
@@ -31,6 +31,7 @@ async function request(path, { method = 'GET', body, signal, headers = {} } = {}
     headers: { Accept: 'application/json', ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...(typeof idempotencyKey === 'string' ? { 'Idempotency-Key': idempotencyKey } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
   });
+  if (response.ok && responseType === 'blob') return response.blob();
   const json = await response.json().catch(() => ({}));
   if (!response.ok) {
     if (response.status === 401 && token) window.dispatchEvent(new Event(`auth:expired:${portal}`));
@@ -46,6 +47,7 @@ async function request(path, { method = 'GET', body, signal, headers = {} } = {}
 function createClient(portal) {
   return {
     get: (path, options) => request(path, options, portal),
+    download: (path, options = {}) => request(path, { ...options, responseType: 'blob' }, portal),
     post: (path, body, options = {}) => request(path, { ...options, method: 'POST', body }, portal),
     patch: (path, body, options = {}) => request(path, { ...options, method: 'PATCH', body }, portal),
     put: (path, body, options = {}) => request(path, { ...options, method: 'PUT', body }, portal),

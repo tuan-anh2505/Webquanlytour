@@ -67,11 +67,13 @@ function attach(app) {
   if (process.env.SERVE_FRONTEND !== 'true') return;
   const dist = path.resolve(__dirname, '../../../frontend/dist');
   app.use('/assets', require('express').static(path.join(dist, 'assets'), { fallthrough: false, index: false }));
-  app.get(/^(?!\/api(?:\/|$)|\/assets(?:\/|$)).*/, async (req, res, next) => {
+  app.use('/images', require('express').static(path.join(dist, 'images'), { fallthrough: false, index: false }));
+  app.get('/image-credits.json', (req,res) => res.sendFile(path.join(dist,'image-credits.json')));
+  app.get(/^(?!\/api(?:\/|$)|\/assets(?:\/|$)|\/images(?:\/|$)).*/, async (req, res, next) => {
     try {
       const template = await fs.readFile(path.join(dist, 'index.html'), 'utf8');
       const meta = await metadata(req.path);
-      const known = meta.index || req.path === '/search' || /^\/(login|register|account|bookings|booking|payments|admin|operations|wishlist|notifications)(\/|$)/.test(req.path);
+      const known = meta.index || ['/search','/image-credits'].includes(req.path) || /^\/(login|register|account|bookings|booking|payments|admin|operations|wishlist|notifications)(\/|$)/.test(req.path);
       res.status(known ? 200 : 404).type('html').send(render(template, meta));
     } catch (error) { next(error); }
   });

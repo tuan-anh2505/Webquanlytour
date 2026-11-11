@@ -56,6 +56,7 @@ function store(t, { capacity = 2, booked = 0, price = '100.00', bookings = [], p
         state.passengers.push({ booking_id, full_name, passenger_type, date_of_birth, gender, document_type, document_number, occupies_seat, unit_price });
         return [{ insertId: state.passengers.length }];
       }
+      if (sql.startsWith('INSERT INTO audit_logs')) return [{ insertId: 1 }];
       if (sql.startsWith('INSERT INTO booking_status_history')) { state.history.push(params); return [{ insertId: state.history.length }]; }
       if (sql.startsWith('INSERT INTO refunds')) { const row = { id: String(state.refunds.length + 1), payment_id: params[0], amount: params[1], reason: params[2], status: 'requested' }; state.refunds.push(row); return [{ insertId: row.id }]; }
       if (sql.startsWith('UPDATE bookings SET status=')) {

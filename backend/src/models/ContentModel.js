@@ -65,10 +65,10 @@ const Content = {
     if (!parents[0]) throw Booking.error(404, 'Không tìm thấy tour.');
     const where = "FROM reviews r JOIN users u ON u.id=r.customer_id WHERE r.tour_id=? AND r.status='published' AND u.status='active'";
     const [[summary], [rows]] = await Promise.all([
-      pool.query(`SELECT COUNT(*) AS total,COALESCE(AVG(r.rating),0) AS average ${where}`, [tourId]),
+      pool.query(`SELECT COUNT(*) AS total,COALESCE(AVG(r.rating),0) AS average,COALESCE(SUM(u.email LIKE 'demo.vn.%@example.invalid'),0) AS demo_total ${where}`, [tourId]),
       pool.query(`SELECT r.id,r.rating,r.comment,r.created_at,u.full_name AS customer_name ${where} ORDER BY r.created_at DESC,r.id DESC LIMIT ? OFFSET ?`, [tourId, filter.limit, (filter.page - 1) * filter.limit])
     ]);
-    return { ...paged(rows, summary[0].total, filter), summary: { total: Number(summary[0].total), average: Number(summary[0].average) } };
+    return { ...paged(rows, summary[0].total, filter), summary: { total: Number(summary[0].total), average: Number(summary[0].average), demoTotal: Number(summary[0].demo_total || 0) } };
   },
 
   /** Chỉ khách có booking hoàn thành của tour mới được viết đánh giá. */

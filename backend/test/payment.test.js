@@ -37,6 +37,7 @@ function fixture(t, overrides = {}) {
     });
     ctx.connection = {
         async query(sql, params) {
+            if (sql.startsWith('INSERT INTO audit_logs')) return [{ insertId: 1 }];
             if (sql.startsWith('SELECT * FROM payments WHERE booking_id=')) return [state.payments.filter((payment) => payment.booking_id === params[0] && ['processing', 'success'].includes(payment.status)).sort((a, b) => Number(b.status === 'success') - Number(a.status === 'success')).map((row) => ({ ...row }))];
             if (sql.startsWith('SELECT * FROM payments WHERE payment_reference=')) return [state.payments.filter((payment) => payment.payment_reference === params[0] && payment.booking_id === params[1]).map((row) => ({ ...row }))];
             if (sql.startsWith('SELECT id FROM payments WHERE payment_gateway=')) return [state.payments.filter((payment) => payment.payment_gateway === params[0] && payment.provider_transaction_id === params[1] && payment.id !== params[2]).map((row) => ({ ...row }))];

@@ -1,3 +1,5 @@
+// Nhật ký được kiểm thử riêng ở operations.test; không ghi audit vào database thật.
+require('../src/models/AuditModel').record = async () => {};
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const jwt = require('jsonwebtoken');

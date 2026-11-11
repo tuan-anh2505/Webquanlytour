@@ -52,6 +52,7 @@ async function loginForPortal(req, res, portal) {
     const dummyHash = '$2b$12$GgGCOum8B3S/ocGJqQe.oe0PIc5fM9IQPYfZzz81G2.sVJlMhCB3W';
     const matches = await bcrypt.compare(password, account ? account.password_hash : dummyHash);
     if (!account || !matches || account.status !== 'active' || !config.roles.includes(account.role)) {
+        if (portal === 'operations') void require('../models/AuditModel').record({ action: 'auth.login_failed', entity: 'authentication', ip: req.ip, details: { requestId: req.requestId, status: 401 } }).catch(error => require('../services/monitoringService').recordError({ method: 'AUDIT', route: 'auth', code: error.code || 'AUDIT_WRITE_FAILED' }));
         throw Object.assign(new Error('Email, mật khẩu không đúng hoặc tài khoản đã bị khóa.'), { status: 401 });
     }
     const user = await publicUser(account.id);
@@ -59,6 +60,7 @@ async function loginForPortal(req, res, portal) {
         throw Object.assign(new Error('Email, mật khẩu không đúng hoặc tài khoản đã bị khóa.'), { status: 401 });
     }
     await User.touchLogin(account.id);
+    if (portal === 'operations') { req.user = user; req.auth = { portal, subject: String(user.id) }; }
     res.json({ data: { user, token: createToken(user, portal) } });
 }
 

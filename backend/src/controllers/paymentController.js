@@ -34,7 +34,7 @@ async function detailManage(req, res) {
 
 /** Xác nhận mock refund đã được yêu cầu; không nhận hoặc sửa số tiền hoàn từ frontend. */
 async function refund(req, res) {
-    res.json({ data: await service.approveRefund(validate.reference(req.params.reference), validate.refund(req.body || {})) });
+    res.json({ data: await service.approveRefund(validate.reference(req.params.reference), validate.refund(req.body || {}), req.user.id) });
 }
 
 module.exports = { create, detail, simulate, webhook, listManage, detailManage, refund };

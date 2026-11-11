@@ -6,7 +6,7 @@ function createBookingExpiryJob({
   expire = (options) => require('../services/bookingService').expireDueBookings(options),
   intervalMs = Number(process.env.BOOKING_EXPIRY_INTERVAL_MS || 60000),
   limit = Number(process.env.BOOKING_EXPIRY_BATCH_SIZE || 100),
-  onError = (error) => console.error(JSON.stringify({ job: 'booking-expiry', code: error.code || error.name }))
+  onError = (error) => require('../services/monitoringService').recordError({ method: 'JOB', route: 'booking-expiry', code: error.code || error.name })
 } = {}) {
   let timer = null;
   let active = null;

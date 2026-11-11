@@ -25,6 +25,8 @@ import { TripsPage, TripDetailPage } from './pages/admin/TripsPage';
 import { ReviewsPage } from './pages/admin/ReviewsPage';
 import { NotificationsPage, WishlistPage, MyReviewsPage } from './pages/customer/CommunityPages';
 import { PagePrivacy } from './components/PagePrivacy';
+import { RevenuePage, AuditLogsPage, SystemPage } from './pages/admin/OperationsPages';
+import { ImageCreditsPage } from './pages/public/ImageCreditsPage';
 
 /** Các trang đọc tour là public; chỉ bảo vệ tài khoản, đặt tour và khu vực quản trị. */
 export default function App() {
@@ -43,12 +45,16 @@ export default function App() {
       <Route element={<ProtectedRoute permission="articles.write" />}><Route path="articles/new" element={<ArticleEditorPage />} /></Route>
       <Route element={<ProtectedRoute permission="reviews.read" />}><Route path="reviews" element={<ReviewsPage />} /></Route>
       <Route path="notifications" element={<NotificationsPage manage />} />
+      <Route element={<ProtectedRoute permission="reports.read" />}><Route path="reports" element={<RevenuePage />} /></Route>
+      <Route element={<ProtectedRoute permission="logs.read" />}><Route path="audit-logs" element={<AuditLogsPage />} /></Route>
+      <Route element={<ProtectedRoute permission="system.read" />}><Route path="system" element={<SystemPage />} /></Route>
       <Route path="users" element={<UsersPage />} />
     </Route></Route>
     <Route element={<MainLayout />}>
     <Route index element={<TourListPage />} />
     <Route path="tours/:slug" element={<TourDetailPage />} />
     <Route path="articles" element={<ArticlesPage />} />
+    <Route path="image-credits" element={<ImageCreditsPage />} />
     <Route path="articles/:slug" element={<ArticleDetailPage />} />
     <Route path="search" element={<SearchPage />} />
     <Route path="login" element={<AuthPage />} />

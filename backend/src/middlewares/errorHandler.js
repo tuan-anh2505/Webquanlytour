@@ -32,10 +32,11 @@ function errorHandler(error, req, res, next) {
   }
   if (status < 400 || status > 599) status = 500;
   if (status >= 500) {
-    console.error(JSON.stringify({ requestId: req.requestId, method: req.method, path: req.path, code: error.code || error.name }));
+    req.errorCode = error.code || error.name;
     message = 'Hệ thống tạm thời gặp lỗi. Vui lòng thử lại sau.';
   }
   const body = { message: message || 'Yêu cầu không hợp lệ.' };
+  if (req.requestId) body.requestId = req.requestId;
   if (status < 500 && error.errors) body.errors = error.errors;
   return res.status(status).json(body);
 }

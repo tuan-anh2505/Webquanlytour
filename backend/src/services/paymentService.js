@@ -139,6 +139,7 @@ async function processWebhook(rawBody, signature) {
         await bookingService.expireLocked(ctx);
         await ctx.connection.query('UPDATE payments SET status=?,provider_transaction_id=?,paid_at=CASE WHEN ?=\'success\' THEN CURRENT_TIMESTAMP ELSE NULL END WHERE id=?', [payload.status, payload.provider_transaction_id, payload.status, payment.id]);
         payment.status = payload.status;
+        await require('../models/AuditModel').record({ action: 'payment.' + payload.status, entity: 'payment', entityId: payment.id, details: { bookingId: String(ctx.booking.id), amount: String(payment.amount), currency: payment.currency, gateway: payment.payment_gateway, source: 'verified-webhook' } }, ctx.connection);
         payment.provider_transaction_id = payload.provider_transaction_id;
         if (payload.status === 'success') {
             const otherPaid = await otherCoveringPayments(ctx, payment.id);
@@ -187,7 +188,7 @@ async function list(filters) {
  * Xác nhận hoàn tiền mock cho yêu cầu đã tồn tại; không tạo chuyển khoản thật.
  * Booking còn hiệu lực chỉ được hoàn khoản trả trùng đã được service đánh dấu và kiểm tra lại.
  */
-async function approveRefund(reference, reason) {
+async function approveRefund(reference, reason, actorId = null) {
     requireMockPayments();
     const located = await locate(reference);
     await Booking.withLockedBooking(located.booking_id, async (ctx) => {
@@ -214,6 +215,7 @@ async function approveRefund(reference, reason) {
         for (const refund of requested) {
             const note = reason ? Array.from(`${refund.reason || ''} | Xác nhận: ${reason}`).slice(0, 500).join('') : refund.reason;
             await ctx.connection.query("UPDATE refunds SET status='success',provider_refund_id=?,processed_at=CURRENT_TIMESTAMP,reason=? WHERE id=? AND status='requested'", [`mock-refund-${randomUUID()}`, note, refund.id]);
+            await require('../models/AuditModel').record({ actorId, action: 'refund.success', entity: 'refund', entityId: refund.id, details: { paymentId: String(payment.id), amount: String(refund.amount), gateway: 'mock' } }, ctx.connection);
         }
         await require('../models/NotificationModel').enqueue(ctx.connection, ctx.booking.customer_id, {
             type: 'payment.refunded', title: 'Đã xử lý hoàn tiền thử nghiệm', message: 'Yêu cầu hoàn tiền đã được xác nhận trong môi trường mô phỏng. Không có giao dịch chuyển tiền ngân hàng thật.', link: `/bookings/${ctx.booking.id}`

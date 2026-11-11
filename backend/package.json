@@ -4,10 +4,17 @@
   "description": "API quản lý tour du lịch cho một công ty",
   "main": "src/server.js",
   "scripts": {
-    "test": "node --test",
+    "test": "node --test test/*.test.js",
     "start": "node src/server.js",
     "dev": "nodemon src/server.js",
-    "create-admin": "node scripts/create-admin.js"
+    "create-admin": "node scripts/create-admin.js",
+    "backup": "node scripts/backup.js",
+    "backup:verify": "node scripts/backup.js --verify",
+    "backup:restore": "node scripts/restore-backup.js",
+    "seed:domestic": "node scripts/seed-domestic.js",
+    "seed:images": "node scripts/import-demo-images.js",
+    "test:concurrency": "node scripts/concurrency-check.js",
+    "audit:security": "node scripts/security-audit.js"
   },
   "keywords": [],
   "author": "",

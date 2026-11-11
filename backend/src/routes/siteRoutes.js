@@ -5,6 +5,7 @@ const { createRateLimiter } = require('../middlewares/security');
 
 // Guest tiếp tục xem/tìm kiếm nội dung mà không qua xác thực.
 const publicRouter = express.Router();
+publicRouter.get('/home', async (req,res) => res.json({ data: await require('../models/HomeModel').overview() }));
 publicRouter.get('/articles', controller.articles);
 publicRouter.get('/articles/:id', controller.article);
 publicRouter.get('/search', controller.search);

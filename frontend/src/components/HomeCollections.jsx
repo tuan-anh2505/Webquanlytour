@@ -1,0 +1,12 @@
+import { Link } from 'react-router-dom';
+import { money } from '../services/format';
+
+/** Thẻ điểm đến dùng nội dung tour đang mở; không hiển thị số liệu quảng cáo giả. */
+export function Destinations({ data }) {
+  if (!data?.length) return null;
+  return <section className="container destination-section"><div className="section-heading"><div><span className="eyebrow">VIỆT NAM ĐẸP THEO CÁCH RIÊNG</span><h2>Một điểm đến, nhiều cảm hứng</h2></div><a className="text-button" href="#tours">Khám phá tất cả →</a></div><div className="destination-grid">{data.map(item => <Link key={item.destination} className="destination-card" to={'/?destination=' + encodeURIComponent(item.destination) + '#tours'}>{item.image_url && <img src={item.image_url} alt={item.destination} loading="lazy" />}<div><small>{item.tour_count} hành trình · từ {money(item.min_price)}</small><h3>{item.destination}</h3><span>Khám phá ↗</span></div></Link>)}</div></section>;
+}
+/** Cẩm nang và nhận xét mới nhất có liên kết tới bản ghi thật trong database. */
+export function HomeStories({ data }) {
+  return <>{data?.articles?.length > 0 && <section className="container home-stories"><div className="section-heading"><div><span className="eyebrow">MANG THEO MỘT CHÚT CẢM HỨNG</span><h2>Cẩm nang cho chuyến đi sắp tới</h2></div><Link className="text-button" to="/articles">Xem cẩm nang →</Link></div><div className="story-grid">{data.articles.map(article => <article className="story-card" key={article.id}><Link to={'/articles/' + article.slug}>{article.cover_image_url && <img src={article.cover_image_url} alt="" loading="lazy" />}</Link><div><span className="eyebrow">GÓC CHIA SẺ{article.slug.startsWith('demo-vn-') ? ' · DEMO' : ''}</span><h3><Link to={'/articles/' + article.slug}>{article.title}</Link></h3><p>{article.summary}</p><Link className="text-button" to={'/articles/' + article.slug}>Đọc câu chuyện →</Link></div></article>)}</div></section>}{data?.reviews?.length > 0 && <section className="home-reviews"><div className="container"><div className="section-heading"><div><span className="eyebrow">GÓC NHÌN SAU CHUYẾN ĐI</span><h2>Những câu chuyện được chia sẻ</h2></div></div><div className="story-grid">{data.reviews.map(review => <article className="quote-card" key={review.id}><span className="review-stars" aria-label={review.rating + ' trên 5 sao'}>{'★'.repeat(Number(review.rating))}</span><p>{review.comment}</p><div><strong>{review.customer_name}</strong><Link to={'/tours/' + review.slug}>{review.tour_title} ↗</Link></div></article>)}</div></div></section>}</>;
+}
