@@ -1,6 +1,7 @@
 const pool = require('../config/db');
 const Booking = require('./BookingModel');
 const Notification = require('./NotificationModel');
+const { sampleCustomerEmails, customerEmailPlaceholders, isSampleBooking } = require('../config/sampleData');
 
 /** Định dạng danh sách nhất quán, không đưa dữ liệu giả vào dashboard. */
 function paged(rows, total, filter) { return { data: rows, meta: { page: filter.page, limit: filter.limit, total: Number(total), totalPages: Math.ceil(Number(total) / filter.limit) } }; }
@@ -22,18 +23,19 @@ const Operations = {
     const data = { range, metrics: {}, trend: [], topTours: [], recentBookings: [], upcomingTrips: [] };
     const dateParams = [range.from, range.to];
     if (can(user, 'bookings.read')) {
+      const bookingRange = `NOT (${isSampleBooking}) AND b.created_at>=? AND b.created_at<DATE_ADD(?,INTERVAL 1 DAY)`;
       const [[counts], [trend], [top], [recent]] = await Promise.all([
-        pool.query("SELECT COUNT(*) AS total,COALESCE(SUM(status='pending'),0) AS pending,COALESCE(SUM(status='confirmed'),0) AS confirmed,COALESCE(SUM(status='cancelled'),0) AS cancelled,COALESCE(SUM(status='completed'),0) AS completed FROM bookings WHERE created_at>=? AND created_at<DATE_ADD(?,INTERVAL 1 DAY)", dateParams),
-        pool.query("SELECT DATE_FORMAT(created_at,'%Y-%m-%d') AS day,COUNT(*) AS bookings FROM bookings WHERE created_at>=? AND created_at<DATE_ADD(?,INTERVAL 1 DAY) GROUP BY day ORDER BY day", dateParams),
-        pool.query("SELECT t.id,t.title,COUNT(*) AS bookings,COALESCE(SUM(b.seat_count),0) AS seats FROM bookings b JOIN tour_schedules s ON s.id=b.schedule_id JOIN tours t ON t.id=s.tour_id WHERE b.status IN ('confirmed','completed') AND b.created_at>=? AND b.created_at<DATE_ADD(?,INTERVAL 1 DAY) GROUP BY t.id,t.title ORDER BY bookings DESC,t.id DESC LIMIT 5", dateParams),
-        pool.query("SELECT b.id,b.booking_code,b.contact_name,b.total_price,b.status,t.title AS tour_title FROM bookings b JOIN tour_schedules s ON s.id=b.schedule_id JOIN tours t ON t.id=s.tour_id WHERE b.created_at>=? AND b.created_at<DATE_ADD(?,INTERVAL 1 DAY) ORDER BY b.id DESC LIMIT 6", dateParams)
+        pool.query(`SELECT COUNT(*) AS total,COALESCE(SUM(status='pending'),0) AS pending,COALESCE(SUM(status='confirmed'),0) AS confirmed,COALESCE(SUM(status='cancelled'),0) AS cancelled,COALESCE(SUM(status='completed'),0) AS completed FROM bookings b WHERE ${bookingRange}`, dateParams),
+        pool.query(`SELECT DATE_FORMAT(b.created_at,'%Y-%m-%d') AS day,COUNT(*) AS bookings FROM bookings b WHERE ${bookingRange} GROUP BY day ORDER BY day`, dateParams),
+        pool.query(`SELECT t.id,t.title,COUNT(*) AS bookings,COALESCE(SUM(b.seat_count),0) AS seats FROM bookings b JOIN tour_schedules s ON s.id=b.schedule_id JOIN tours t ON t.id=s.tour_id WHERE b.status IN ('confirmed','completed') AND ${bookingRange} GROUP BY t.id,t.title ORDER BY bookings DESC,t.id DESC LIMIT 5`, dateParams),
+        pool.query(`SELECT b.id,b.booking_code,b.contact_name,b.total_price,b.status,t.title AS tour_title FROM bookings b JOIN tour_schedules s ON s.id=b.schedule_id JOIN tours t ON t.id=s.tour_id WHERE ${bookingRange} ORDER BY b.id DESC LIMIT 6`, dateParams)
       ]);
       data.metrics.bookings = Object.fromEntries(Object.entries(counts[0]).map(([key,value]) => [key, Number(value)]));
       data.trend = trend; data.topTours = top; data.recentBookings = recent;
     }
     if (can(user, 'payments.read')) {
-      const [paid] = await pool.query("SELECT COALESCE(SUM(CASE WHEN payment_gateway<>'mock' THEN amount ELSE 0 END),0) AS gross,COALESCE(SUM(CASE WHEN payment_gateway='mock' THEN amount ELSE 0 END),0) AS mock FROM payments WHERE status='success' AND paid_at>=? AND paid_at<DATE_ADD(?,INTERVAL 1 DAY)", dateParams);
-      const [refunds] = await pool.query("SELECT COALESCE(SUM(CASE WHEN p.payment_gateway<>'mock' THEN r.amount ELSE 0 END),0) AS returned,COALESCE(SUM(CASE WHEN p.payment_gateway='mock' THEN r.amount ELSE 0 END),0) AS mock_returned FROM refunds r JOIN payments p ON p.id=r.payment_id WHERE r.status='success' AND r.processed_at>=? AND r.processed_at<DATE_ADD(?,INTERVAL 1 DAY)", dateParams);
+      const [paid] = await pool.query(`SELECT COALESCE(SUM(CASE WHEN p.payment_gateway<>'mock' THEN p.amount ELSE 0 END),0) AS gross,COALESCE(SUM(CASE WHEN p.payment_gateway='mock' THEN p.amount ELSE 0 END),0) AS mock FROM payments p JOIN bookings b ON b.id=p.booking_id WHERE NOT (${isSampleBooking}) AND p.status='success' AND p.paid_at>=? AND p.paid_at<DATE_ADD(?,INTERVAL 1 DAY)`, dateParams);
+      const [refunds] = await pool.query(`SELECT COALESCE(SUM(CASE WHEN p.payment_gateway<>'mock' THEN r.amount ELSE 0 END),0) AS returned,COALESCE(SUM(CASE WHEN p.payment_gateway='mock' THEN r.amount ELSE 0 END),0) AS mock_returned FROM refunds r JOIN payments p ON p.id=r.payment_id JOIN bookings b ON b.id=p.booking_id WHERE NOT (${isSampleBooking}) AND r.status='success' AND r.processed_at>=? AND r.processed_at<DATE_ADD(?,INTERVAL 1 DAY)`, dateParams);
       data.metrics.payments = { ...paid[0], ...refunds[0], currency: 'VND' };
     }
     if (can(user, 'tours.read')) {
@@ -41,7 +43,7 @@ const Operations = {
       data.metrics.tours = { total: Number(tours.total), active: Number(tours.active) };
     }
     if (user.role === 'admin') {
-      const [[customers]] = await pool.query("SELECT COUNT(*) AS total FROM users WHERE role='customer'");
+      const [[customers]] = await pool.query(`SELECT COUNT(*) AS total FROM users WHERE role='customer' AND email NOT IN (${customerEmailPlaceholders})`, sampleCustomerEmails);
       data.metrics.customers = Number(customers.total);
       data.metrics.mail = await Notification.mailStats();
     }
@@ -86,7 +88,12 @@ const Operations = {
 
   /** Lịch điều hành theo tour, không tạo bảng chuyến đi trùng tour_schedules. */
   async trips(filter) {
-    const params = [], conditions = [];
+    const params = ['[DEMO-VN] Chuyến hoàn thành dùng minh họa đánh giá.'];
+    const conditions = [`NOT (
+      s.status='closed' AND COALESCE(s.notes,'')=?
+      AND EXISTS (SELECT 1 FROM bookings b WHERE b.schedule_id=s.id AND ${isSampleBooking})
+      AND NOT EXISTS (SELECT 1 FROM bookings b WHERE b.schedule_id=s.id AND NOT (${isSampleBooking}))
+    )`];
     if (filter.status) { conditions.push('s.status=?'); params.push(filter.status); }
     if (filter.q) { conditions.push('(t.title LIKE ? OR s.meeting_point LIKE ?)'); params.push(`%${filter.q}%`, `%${filter.q}%`); }
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
@@ -104,7 +111,7 @@ const Operations = {
     if (!rows[0]) throw Booking.error(404, 'Không tìm thấy chuyến đi.');
     const [guides] = await pool.query('SELECT g.*,sg.is_lead FROM schedule_guides sg JOIN guides g ON g.id=sg.guide_id WHERE sg.schedule_id=? ORDER BY sg.is_lead DESC,g.full_name', [scheduleId]);
     let manifest = [];
-    if (withManifest) [manifest] = await pool.query("SELECT b.id AS booking_id,b.booking_code,b.contact_name,b.contact_phone,b.status,p.id,p.full_name,p.passenger_type,p.occupies_seat FROM bookings b JOIN booking_passengers p ON p.booking_id=b.id WHERE b.schedule_id=? AND b.status IN ('confirmed','completed') ORDER BY b.id,p.id", [scheduleId]);
+    if (withManifest) [manifest] = await pool.query(`SELECT b.id AS booking_id,b.booking_code,b.contact_name,b.contact_phone,b.status,p.id,p.full_name,p.passenger_type,p.occupies_seat FROM bookings b JOIN booking_passengers p ON p.booking_id=b.id WHERE b.schedule_id=? AND b.status IN ('confirmed','completed') AND NOT (${isSampleBooking}) ORDER BY b.id,p.id`, [scheduleId]);
     return { ...rows[0], guides, manifest };
   },
 

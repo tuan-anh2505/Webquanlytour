@@ -1,4 +1,5 @@
 const pool = require('../config/db');
+const { sampleCustomerEmails, customerEmailPlaceholders } = require('../config/sampleData');
 
 // Danh sách cột an toàn dùng cho mọi API; password_hash chỉ được đọc khi đăng nhập.
 const SAFE_COLUMNS = 'id, email, full_name, phone, role, status, email_verified_at, last_login_at, created_at, updated_at';
@@ -49,8 +50,8 @@ const User = {
 
     /** Phân trang tài khoản cho Admin, giữ các điều kiện tìm kiếm dưới dạng tham số SQL. */
     async list({ page, limit, q = '', role = '' }) {
-        const clauses = [];
-        const params = [];
+        const clauses = [`email NOT IN (${customerEmailPlaceholders})`];
+        const params = [...sampleCustomerEmails];
         if (q) {
             clauses.push('(email LIKE ? OR full_name LIKE ? OR phone LIKE ?)');
             params.push(`%${q}%`, `%${q}%`, `%${q}%`);

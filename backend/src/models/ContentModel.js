@@ -1,4 +1,5 @@
 const pool = require('../config/db');
+const { sampleCustomerEmails, customerEmailPlaceholders, isSampleBooking } = require('../config/sampleData');
 const Booking = require('./BookingModel');
 
 /** Chỉ cho tên cột cố định vào SQL; giá trị luôn truyền qua placeholder. */
@@ -63,18 +64,19 @@ const Content = {
   async reviews(tourId, filter) {
     const [parents] = await pool.query("SELECT id FROM tours WHERE id=? AND status='active'", [tourId]);
     if (!parents[0]) throw Booking.error(404, 'Không tìm thấy tour.');
-    const where = "FROM reviews r JOIN users u ON u.id=r.customer_id WHERE r.tour_id=? AND r.status='published' AND u.status='active'";
+    const where = `FROM reviews r JOIN users u ON u.id=r.customer_id WHERE r.tour_id=? AND r.status='published' AND u.status='active' AND u.email NOT IN (${customerEmailPlaceholders})`;
+    const params = [tourId, ...sampleCustomerEmails];
     const [[summary], [rows]] = await Promise.all([
-      pool.query(`SELECT COUNT(*) AS total,COALESCE(AVG(r.rating),0) AS average,COALESCE(SUM(u.email LIKE 'demo.vn.%@example.invalid'),0) AS demo_total ${where}`, [tourId]),
-      pool.query(`SELECT r.id,r.rating,r.comment,r.created_at,u.full_name AS customer_name ${where} ORDER BY r.created_at DESC,r.id DESC LIMIT ? OFFSET ?`, [tourId, filter.limit, (filter.page - 1) * filter.limit])
+      pool.query(`SELECT COUNT(*) AS total,COALESCE(AVG(r.rating),0) AS average ${where}`, params),
+      pool.query(`SELECT r.id,r.rating,r.comment,r.created_at,u.full_name AS customer_name ${where} ORDER BY r.created_at DESC,r.id DESC LIMIT ? OFFSET ?`, [...params, filter.limit, (filter.page - 1) * filter.limit])
     ]);
-    return { ...paged(rows, summary[0].total, filter), summary: { total: Number(summary[0].total), average: Number(summary[0].average), demoTotal: Number(summary[0].demo_total || 0) } };
+    return { ...paged(rows, summary[0].total, filter), summary: { total: Number(summary[0].total), average: Number(summary[0].average) } };
   },
 
   /** Chỉ khách có booking hoàn thành của tour mới được viết đánh giá. */
   async reviewEligibility(tourId, customerId, connection = pool) {
     const [[eligible], [existing]] = await Promise.all([
-      connection.query("SELECT b.id FROM bookings b JOIN tour_schedules s ON s.id=b.schedule_id JOIN tours t ON t.id=s.tour_id WHERE b.customer_id=? AND s.tour_id=? AND b.status='completed' AND COALESCE(s.return_date,DATE_ADD(DATE(s.departure_date),INTERVAL t.duration_days DAY))<=CURRENT_TIMESTAMP LIMIT 1", [customerId, tourId]),
+      connection.query(`SELECT b.id FROM bookings b JOIN users u ON u.id=b.customer_id JOIN tour_schedules s ON s.id=b.schedule_id JOIN tours t ON t.id=s.tour_id WHERE b.customer_id=? AND s.tour_id=? AND b.status='completed' AND NOT (${isSampleBooking}) AND u.email NOT IN (${customerEmailPlaceholders}) AND COALESCE(s.return_date,DATE_ADD(DATE(s.departure_date),INTERVAL t.duration_days DAY))<=CURRENT_TIMESTAMP LIMIT 1`, [customerId, tourId, ...sampleCustomerEmails]),
       connection.query('SELECT id,rating,comment,status,created_at FROM reviews WHERE customer_id=? AND tour_id=?', [customerId, tourId])
     ]);
     return { eligible: eligible.length > 0, review: existing[0] || null };
@@ -93,7 +95,8 @@ const Content = {
 
   /** Danh sách kiểm duyệt có ngữ cảnh tour; không trả email, mật khẩu hoặc giấy tờ. */
   async manageReviews(filter) {
-    const params = [], conditions = [];
+    const params = [...sampleCustomerEmails];
+    const conditions = [`u.email NOT IN (${customerEmailPlaceholders})`];
     if (filter.status) { conditions.push('r.status=?'); params.push(filter.status); }
     if (filter.q) { conditions.push('(t.title LIKE ? OR u.full_name LIKE ? OR r.comment LIKE ?)'); params.push(...Array(3).fill(`%${filter.q}%`)); }
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
@@ -113,7 +116,10 @@ const Content = {
   /** Kiểm duyệt trạng thái theo quyền reviews.write và gửi thông báo cho người viết. */
   async moderateReview(reviewId, status) {
     return Booking.transaction(async connection => {
-      const [rows] = await connection.query('SELECT * FROM reviews WHERE id=? FOR UPDATE', [reviewId]);
+      const [rows] = await connection.query(
+        `SELECT r.* FROM reviews r JOIN users u ON u.id=r.customer_id WHERE r.id=? AND u.email NOT IN (${customerEmailPlaceholders}) FOR UPDATE`,
+        [reviewId, ...sampleCustomerEmails]
+      );
       if (!rows[0]) throw Booking.error(404, 'Không tìm thấy đánh giá.');
       await connection.query('UPDATE reviews SET status=? WHERE id=?', [status, reviewId]);
       if (rows[0].status !== status) await require('./NotificationModel').enqueue(connection, rows[0].customer_id, {

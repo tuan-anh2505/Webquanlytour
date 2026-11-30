@@ -3,10 +3,12 @@ const pool = require('../config/db');
 const Booking = require('../models/BookingModel');
 const bookingService = require('./bookingService');
 const validate = require('../validators/paymentValidator');
-const { getPaymentConfig, requireMockPayments } = require('../config/payment');
+const { getPaymentConfig, requireMockPayments, createMockReference, mockPaymentMethod } = require('../config/payment');
+const { isSampleBooking } = require('../config/sampleData');
 
 const PAYMENT_SELECT = `SELECT p.*,b.customer_id,b.booking_code,b.status AS booking_status,
-    b.hold_expires_at,b.total_price AS booking_total,b.currency AS booking_currency
+    b.hold_expires_at,b.total_price AS booking_total,b.currency AS booking_currency,
+    DATE_FORMAT(CURRENT_TIMESTAMP, '%Y-%m-%d %H:%i:%s') AS server_now
     FROM payments p JOIN bookings b ON b.id=p.booking_id`;
 const DUPLICATE_REASON = '[DUPLICATE_PAYMENT]';
 
@@ -39,6 +41,7 @@ function publicPayment(payment, refunds = []) {
     return {
         id: payment.id, booking_id: payment.booking_id,
         payment_reference: payment.payment_reference, payment_gateway: payment.payment_gateway,
+        payment_method: mockPaymentMethod(payment), server_now: payment.server_now,
         amount: payment.amount, currency: payment.currency, status: payment.status,
         paid_at: payment.paid_at || null, created_at: payment.created_at,
         mode: config.mode, checkout_path: `/payments/${payment.payment_reference}`,
@@ -78,7 +81,7 @@ async function otherCoveringPayments(ctx, excludedPaymentId) {
  * Mỗi booking chỉ có một lần thanh toán đang xử lý/thành công. Giá lấy từ snapshot booking,
  * việc gọi lặp hoặc hai tab đồng thời được serialize bằng khóa booking chung.
  */
-async function create(bookingId, customerId) {
+async function create(bookingId, customerId, method = null) {
     requireMockPayments();
     const result = await Booking.withLockedBooking(bookingId, async (ctx) => {
         assertOwner(ctx, customerId);
@@ -89,7 +92,7 @@ async function create(bookingId, customerId) {
         if (validate.cents(ctx.booking.total_price) === 0n) return { deferredError: error(409, 'Booking này không cần thanh toán.') };
         if (ctx.booking.currency !== 'VND') throw error(409, 'Đơn vị tiền của booking chưa được hỗ trợ.');
         if (existing[0]) return existing[0].payment_reference;
-        const reference = `PAY-${randomUUID()}`;
+        const reference = createMockReference(method);
         await ctx.connection.query("INSERT INTO payments (booking_id,payment_reference,payment_gateway,amount,currency,status) VALUES (?,?,'mock',?,?,'processing')", [ctx.booking.id, reference, ctx.booking.total_price, ctx.booking.currency]);
         return reference;
     });
@@ -174,10 +177,10 @@ async function simulate(reference, customerId, outcome) {
 
 /** Danh sách giao dịch cho Admin/Staff có payments.read, không trả thông tin thẻ/giấy tờ. */
 async function list(filters) {
-    const clauses = [], params = [];
+    const clauses = [`NOT (${isSampleBooking})`], params = [];
     if (filters.status) { clauses.push('p.status=?'); params.push(filters.status); }
     if (filters.q) { clauses.push('(p.payment_reference LIKE ? OR b.booking_code LIKE ?)'); params.push(`%${filters.q}%`, `%${filters.q}%`); }
-    const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+    const where = `WHERE ${clauses.join(' AND ')}`;
     const [count] = await pool.query(`SELECT COUNT(*) AS total FROM payments p JOIN bookings b ON b.id=p.booking_id ${where}`, params);
     const [rows] = await pool.query(`${PAYMENT_SELECT} ${where} ORDER BY p.created_at DESC,p.id DESC LIMIT ? OFFSET ?`, [...params, filters.limit, (filters.page - 1) * filters.limit]);
     const total = Number(count[0].total);

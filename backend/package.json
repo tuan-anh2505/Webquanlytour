@@ -12,6 +12,7 @@
     "backup:verify": "node scripts/backup.js --verify",
     "backup:restore": "node scripts/restore-backup.js",
     "seed:domestic": "node scripts/seed-domestic.js",
+    "refresh:domestic": "node scripts/refresh-domestic-editorial.js",
     "seed:images": "node scripts/import-demo-images.js",
     "test:concurrency": "node scripts/concurrency-check.js",
     "audit:security": "node scripts/security-audit.js"

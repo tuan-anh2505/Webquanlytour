@@ -1,0 +1,44 @@
+[
+  {
+    "id": "ha-long",
+    "destination": "Hạ Long",
+    "title": "Qua những đảo đá Hạ Long",
+    "description": "Từ mặt vịnh nhìn ra, từng lớp đảo đá mở dần theo đường thuyền đi.",
+    "src": "/media/destinations/ha-long.mp4",
+    "poster": "/media/destinations/ha-long.jpg",
+    "originalTitle": "Ha Long Bay, Vietnam - Dec 2024.webm",
+    "author": "പയ്യൻ",
+    "source": "https://commons.wikimedia.org/wiki/File:Ha_Long_Bay,_Vietnam_-_Dec_2024.webm",
+    "license": "CC BY-SA 4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by-sa/4.0/",
+    "changes": "Chuyển sang MP4, giảm độ phân giải, bỏ âm thanh và trích một khung hình làm ảnh bìa. Bản chỉnh sửa dùng cùng giấy phép."
+  },
+  {
+    "id": "hoi-an",
+    "destination": "Hội An",
+    "title": "Một vòng chợ Hội An",
+    "description": "Theo lối nhỏ qua các sạp rau quả, nhìn ngắm một góc sinh hoạt của phố Hội.",
+    "src": "/media/destinations/hoi-an.mp4",
+    "poster": "/media/destinations/hoi-an.jpg",
+    "originalTitle": "HoiAn Market.webm",
+    "author": "Poiana11",
+    "source": "https://commons.wikimedia.org/wiki/File:HoiAn_Market.webm",
+    "license": "CC0 1.0",
+    "licenseUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "changes": "Trích đoạn, chuyển sang MP4, giảm độ phân giải, bỏ âm thanh và trích một khung hình làm ảnh bìa."
+  },
+  {
+    "id": "da-lat",
+    "destination": "Đà Lạt",
+    "title": "Ghé nhà ga Đà Lạt",
+    "description": "Nhìn gần mái ga ba chóp và những toa tàu bên sân ga cao nguyên qua thước phim năm 2016.",
+    "src": "/media/destinations/da-lat.mp4",
+    "poster": "/media/destinations/da-lat.jpg",
+    "originalTitle": "Dalat city tour, Vietnam.webm",
+    "author": "Le Monde en Vidéo",
+    "source": "https://commons.wikimedia.org/wiki/File:Dalat_city_tour,_Vietnam.webm",
+    "license": "CC BY 3.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/3.0/",
+    "changes": "Ghép hai trích đoạn về nhà ga, chuyển sang MP4, bỏ âm thanh và trích một khung hình làm ảnh bìa."
+  }
+]

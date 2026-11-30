@@ -62,7 +62,7 @@ Trong Admin, tạo danh mục → tạo tour → thêm URL ảnh/lịch trình/l
 - Thanh toán **mô phỏng**, webhook HMAC có timestamp, xử lý sự kiện lặp/đến muộn và hoàn tiền thử nghiệm. Không có giao dịch ngân hàng thật; mock luôn bị tắt trong production.
 - Giao diện quản lý booking/thanh toán, sidebar xanh navy theo ảnh tham khảo; cổng đăng nhập nội bộ giữ bố cục đơn giản. Dashboard được bổ sung trong Giai đoạn 3 bên dưới.
 
-Luồng dùng thử: chọn tour/lịch → Đặt tour → đăng nhập Customer → nhập liên hệ/hành khách → tạo booking → Thanh toán thử nghiệm → chọn thành công/thất bại. Xem trạng thái tại `/bookings`. Nhân viên vào `/admin/bookings` và `/admin/payments` bằng cổng nội bộ.
+Để thử luồng khách, chọn tour và lịch, đăng nhập Customer rồi nhập thông tin hành khách. Từ chi tiết đặt chỗ, mở **Chọn phương thức thanh toán**, chọn ngân hàng, MoMo, Visa hoặc QR, sau đó mô phỏng giao dịch thành công hay thất bại. QR chứa thông báo kiểm thử để quét bằng camera. Xem trạng thái tại `/bookings`. Nhân viên vào `/admin/bookings` và `/admin/payments` bằng cổng nội bộ.
 
 Staff cần được Admin cấp `bookings.read`, `bookings.write`, `payments.read`, `payments.write` theo công việc. Quyền đọc/ghi độc lập; để dùng biểu mẫu quản trị, cấp cả quyền đọc tương ứng.
 
@@ -85,7 +85,7 @@ Xem [Giai đoạn 3 và công dụng các hàm](docs/GIAI_DOAN_3.md) để cấu
 
 ## Giai đoạn 4 — Vận hành local, chưa deploy
 
-- `/admin/reports`: báo cáo thu/hoàn/ròng theo ngày, tour và cổng; xuất CSV chống công thức bảng tính. Khoản thu thật và mock luôn tách riêng. Mặc định loại booking `DEMO-VN-*`; chọn **Chỉ dữ liệu DEMO-VN** để xem biểu đồ mẫu. Chỉ thống kê VND, theo ngày thu/hoàn thành công, không phải ngày tạo đơn.
+- `/admin/reports` thống kê thu, hoàn và ròng bằng VND theo ngày giao dịch thành công, tour và cổng thanh toán. Có thể xuất CSV. Phạm vi mặc định là **Vận hành**. Chọn **Bộ dữ liệu kiểm thử** để xem giao dịch được tạo khi khởi tạo dự án.
 - `/admin/audit-logs`: nhật ký booking, webhook, hoàn tiền và thao tác quản trị. Audit tài chính nằm trong cùng transaction; audit thao tác quản trị và đăng nhập được ghi best effort, lỗi ghi được đưa vào giám sát. Không ghi request body, JWT, mật khẩu hay giấy tờ.
 - `/admin/system`: MySQL, số request/lỗi/độ trễ/bộ nhớ, lỗi gần đây và metadata backup. Staff cần được Admin cấp riêng `reports.read`, `logs.read`, `system.read`; không tự mở rộng quyền cũ.
 - Backup snapshot InnoDB chỉ đọc đủ 21 bảng, gzip, checksum SHA-256, hỗ trợ AES-256-GCM bằng khóa riêng. Có CLI xác minh/phục hồi vào database rỗng khác; job định kỳ tùy chọn. Log lỗi cấu trúc lưu riêng ở `backend/.artifacts/logs`.
@@ -96,9 +96,9 @@ Xem [Giai đoạn 3 và công dụng các hàm](docs/GIAI_DOAN_3.md) để cấu
 
 Đã nhập trực tiếp vào `webquanlytour_v2`: **9 tour**, **4 danh mục**, **18 bản ghi ảnh tour dùng 12 file ảnh**, **22 ngày lịch trình**, **27 lịch tương lai + 9 chuyến mẫu đã hoàn thành**, **6 bài cẩm nang**, **18 đánh giá demo**. Điểm đến gồm Hạ Long, Đà Nẵng/Hội An, Ninh Bình, Sa Pa, Phú Quốc và Đà Lạt. Có 18 booking/18 thanh toán mock và 3 Customer demo để minh họa báo cáo/đánh giá; các tài khoản này dùng email `example.invalid` và mật khẩu ngẫu nhiên không công bố.
 
-Tour có slug `demo-vn-*`, đơn có mã `DEMO-VN-*`; nhận xét ghi rõ **không phải trải nghiệm khách thật**. Giá, lịch và dịch vụ là dữ liệu trình diễn. Bộ seed không sửa tài khoản hiện hữu, không UPDATE/DELETE nội dung cũ và không ALTER/CREATE bảng. Chạy lại không tạo trùng; server khởi động không tự seed.
+Tour có slug `demo-vn-*` và đơn khởi tạo có mã `DEMO-VN-*` để truy vết. Nhận xét từ tài khoản khởi tạo được giữ trong cơ sở dữ liệu phục vụ kiểm thử, và bị loại khỏi trang chủ, điểm sao, danh sách công khai và hàng chờ kiểm duyệt. Danh sách người dùng, đơn đặt tour, thanh toán và dashboard vận hành loại các bản ghi khởi tạo tương ứng. Giá và lịch tour hiện dùng làm thông tin tham khảo.
 
-Trang chủ bổ sung ảnh bìa, bộ lọc nhanh, 6 thẻ điểm đến, thẻ tour, cẩm nang và nhận xét theo dữ liệu API. Ảnh được tải từ Wikimedia Commons về `frontend/public/images/domestic`; tác giả, nguồn, giấy phép nằm trong [image-credits.json](frontend/public/image-credits.json), hiển thị tại `/image-credits` và liên kết ở footer. Ảnh minh họa điểm đến, không cam kết cảnh quan/dịch vụ của một tour cụ thể.
+Trang chủ có bộ lọc nhanh, thẻ điểm đến, cẩm nang và ba video Hạ Long, Hội An và Đà Lạt. Tour phù hợp hiển thị video của điểm đến. Video lưu trong `frontend/public/media/destinations` và phát khi khách bấm. Trang `/image-credits` ghi tác giả, giấy phép và thay đổi của ảnh và video lấy từ Wikimedia Commons. [Danh mục ảnh](frontend/public/image-credits.json), [Danh mục video](frontend/src/data/destination-films.json)
 
 Chạy trong thư mục `backend`:
 
@@ -112,6 +112,8 @@ npm run audit:security
 
 `seed:domestic` tự sao lưu và xác minh trước khi nhập, rồi commit toàn bộ dữ liệu trong một transaction. `seed:images` chỉ cần khi muốn tải lại ảnh; bộ ảnh đã có trong project. Các lệnh nhập demo và kiểm thử MySQL từ chối chạy khi `NODE_ENV=production`.
 
+`npm run refresh:domestic` xem trước những trường nội dung gốc có thể cập nhật. `npm run refresh:domestic -- --apply` xác minh backup rồi biên tập lại các trường vẫn khớp bản khởi tạo. Công cụ giữ phần chỉnh sửa riêng của quản trị viên. Các bài cẩm nang hỗ trợ tiêu đề mục bắt đầu bằng `##` và các đoạn cách nhau bằng dòng trống.
+
 Backup được lưu trong `backend/.artifacts/backups` và bị Git bỏ qua. Local hiện dùng backup không mã hóa; không chia sẻ file này. Để bật lịch, đặt `BACKUP_INTERVAL_HOURS=24`; production cần khóa riêng `BACKUP_ENCRYPTION_KEY` gồm 64 ký tự hex, giữ khóa ngoài thư mục backup. Chưa bật lịch tự động trên `.env` của bạn. Tool hiện giữ snapshot trong RAM, phù hợp database dự án nhỏ; dữ liệu lớn cần chuyển sang công cụ streaming.
 
 Chỉ phục hồi vào database rỗng **khác** `DB_NAME`, do người vận hành tạo sẵn:
@@ -123,6 +125,14 @@ npm run backup:restore -- <ten-file-backup> --empty-target <database_rong_rieng>
 Tool không DROP/TRUNCATE và từ chối đích có bảng. Nếu phục hồi gặp lỗi DDL, đích có thể còn bảng rỗng; kiểm tra đích trước khi thử lại. Đã kiểm tra checksum/giải nén và round-trip mã hóa; chưa chạy phục hồi lên MySQL thật hay thiết lập bản sao ngoài máy. Log tối đa 5 MiB/ngày, cần người vận hành quản lý lưu trữ dài hạn. Giám sát hiện thuộc một tiến trình, chưa tích hợp dịch vụ cảnh báo bên ngoài.
 
 Chi tiết chức năng và công dụng hàm: [Giai đoạn 4](docs/GIAI_DOAN_4.md). **Deploy frontend/backend/database được hoãn theo yêu cầu.** Nếu dùng Express phục vụ bản build local, đặt `SERVE_FRONTEND=true`, đồng bộ `SITE_URL` và `PUBLIC_ORIGIN` với origin đang mở để tải được module JavaScript có CORS.
+
+## Đưa website vào kinh doanh
+
+1. **Chốt tour và thông tin doanh nghiệp.** Bắt đầu với 2–3 tour có giá, lịch và số chỗ đã xác nhận với đối tác. Nhập tên pháp nhân, mã số doanh nghiệp, địa chỉ, hotline và email hỗ trợ. Công bố nội dung gồm và không gồm, phụ thu, mốc hủy, điều kiện hoàn tiền, thông tin tập trung và đầu mối xử lý khiếu nại. Rà soát hồ sơ, giấy phép và điều kiện lữ hành nội địa áp dụng cho đơn vị vận hành. [Luật Du lịch](https://vanban.chinhphu.vn/default.aspx?docid=190290&pageid=27160)
+2. **Hoàn tất thủ tục website và chính sách dữ liệu.** Vì website dự kiến bán tour trực tiếp và có đặt hàng trực tuyến, đối chiếu quy trình thông báo nền tảng với cơ quan phụ trách. Công bố chính sách dữ liệu cá nhân, giới hạn thông tin hành khách thu thập theo nhu cầu vận hành, quy định quyền truy cập và thời hạn lưu. Kiểm tra nghĩa vụ về dữ liệu với đơn vị tư vấn trước khi nhận thông tin giấy tờ. [Luật Thương mại điện tử](https://vanban.chinhphu.vn/?docid=216503&pageid=27160), [Nghị định 248/2026](https://vanban.chinhphu.vn/?docid=218747&pageid=27160), [Hướng dẫn Bộ Công Thương](https://online.gov.vn/tin-tuc?danhMuc=H%C6%B0%E1%BB%9Bng+d%E1%BA%ABn), [Luật Bảo vệ dữ liệu cá nhân](https://vanban.chinhphu.vn/?docid=214590&pageid=27160), [Nghị định 356/2025](https://vanban.chinhphu.vn/?docid=216387&pageid=27160)
+3. **Ký hợp đồng cổng thanh toán và chạy sandbox.** Có thể bắt đầu bằng cổng hỗ trợ QR, ngân hàng và thẻ quốc tế, sau đó kết nối ví MoMo nếu cần. Xác nhận phương thức và phí với nhà cung cấp. Dùng trang thanh toán do cổng cung cấp để xử lý thông tin thẻ. Backend tạo đơn từ giá đã khóa, kiểm chữ ký webhook, mã đơn, số tiền và tiền tệ, xử lý callback lặp hoặc đến sau khi hết giữ chỗ. Đối soát thu và hoàn với báo cáo của cổng trước ngày mở bán. Bốn phương thức hiện tại dùng cho luồng mô phỏng nội bộ. [Cổng thanh toán VNPAY](https://vnpay.vn/dich-vu/0myhb8a9f2qm), [Đăng ký doanh nghiệp MoMo](https://developers.momo.vn/v3/vi/docs/payment/onboarding/merchant-profile/)
+4. **Chuẩn bị môi trường vận hành độc lập.** Dùng tên miền và HTTPS, cơ sở dữ liệu riêng chỉ nạp dữ liệu đã xác minh, tài khoản MySQL giới hạn quyền, khóa JWT và webhook riêng, mã hóa backup và thử khôi phục. Cấu hình SMTP của doanh nghiệp và cảnh báo khi thanh toán lỗi hoặc webhook chậm. Giữ Staff theo đúng quyền công việc và bảo vệ khu nội bộ bằng giới hạn mạng. Kiểm tra giữ chỗ, báo đơn, hoàn tiền, nhật ký và quy trình xử lý sự cố trên staging trước khi bật cổng thật.
+5. **Mở bán có kiểm soát.** Kiểm tra từng tour trên điện thoại, cho bộ phận điều hành xử lý một đợt đặt nhỏ, rồi theo dõi tỷ lệ xem tour đến đặt, tỷ lệ trả tiền thành công, thời gian phản hồi và tỷ lệ hủy. Mời khách đã đi tour chia sẻ đánh giá. Dùng ảnh/video của doanh nghiệp hoặc giữ hồ sơ tác giả và giấy phép cho tư liệu sử dụng.
 
 ## Kiểm tra
 

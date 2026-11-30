@@ -3,6 +3,7 @@ import { useResource } from '../../hooks/useResource';
 import { usePageMeta } from '../../hooks/usePageMeta';
 import { EmptyState, Pagination, RequestState } from '../../components/Feedback';
 import { dateTime, money } from '../../services/format';
+import './ArticlesPage.css';
 
 /** Danh sách tin/cẩm nang công khai có tìm kiếm và phân trang từ DB. */
 export function ArticlesPage() {
@@ -20,7 +21,39 @@ export function ArticleDetailPage() {
   const resource = useResource('/articles/' + encodeURIComponent(slug));
   const article = resource.data;
   usePageMeta({ title: article ? (article.meta_title || article.title) + ' | Hành Trình' : resource.error ? 'Không tìm thấy bài viết' : 'Đang tải bài viết', description: article?.meta_description || article?.summary || '', path: '/articles/' + encodeURIComponent(article?.slug || slug), image: article?.cover_image_url, index: !resource.error, data: article ? { '@context': 'https://schema.org', '@type': 'Article', headline: article.title, author: { '@type': 'Person', name: article.author_name } } : null });
-  return <div className="container narrow page-space"><Link className="text-button" to="/articles">← Tin tức và cẩm nang</Link><RequestState resource={resource}>{article && <article className="article-detail"><h1>{article.title}</h1><p className="muted">{article.author_name} · {dateTime(article.published_at)}</p>{article.cover_image_url && <img className="article-cover" src={article.cover_image_url} alt={article.title} />}<p className="lead">{article.summary}</p><div className="prose article-body">{article.content}</div></article>}</RequestState></div>;
+  return (
+    <div className="container page-space article-reading-page">
+      <Link className="text-button" to="/articles">Tin tức và cẩm nang</Link>
+      <RequestState resource={resource}>
+        {article && (
+          <article className="article-detail">
+            <header className="article-reading-column">
+              <h1>{article.title}</h1>
+              <p className="muted">{article.author_name} · {dateTime(article.published_at)}</p>
+              {article.summary && <p className="lead">{article.summary}</p>}
+            </header>
+            {article.cover_image_url && <img className="article-cover" src={article.cover_image_url} alt={article.title} />}
+            <ArticleBody content={article.content} />
+          </article>
+        )}
+      </RequestState>
+    </div>
+  );
+}
+
+/** Một dòng ## trong đoạn riêng thành tiêu đề mục. Nội dung cũ vẫn hiển thị dưới dạng văn bản thuần. */
+function ArticleBody({ content }) {
+  const blocks = String(content || '').trim().split(/\r?\n(?:[ \t]*\r?\n)+/);
+  return (
+    <div className="article-body article-reading-column">
+      {blocks.map((block, index) => {
+        const heading = /^## ([^\r\n]+)$/.exec(block);
+        return heading
+          ? <h2 key={index}>{heading[1]}</h2>
+          : <p key={index}>{block}</p>;
+      })}
+    </div>
+  );
 }
 
 /** Kết quả tìm kiếm tổng hợp tour và bài viết, hoàn toàn truy cập được với Guest. */

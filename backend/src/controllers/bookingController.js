@@ -1,6 +1,7 @@
 const BookingModel = require('../models/BookingModel');
 const service = require('../services/bookingService');
 const validate = require('../validators/bookingValidator');
+const { getPaymentConfig } = require('../config/payment');
 
 module.exports = {
   /** Customer tạo đơn của chính mình; key retry nằm trong header, không nhận customer_id. */
@@ -11,7 +12,11 @@ module.exports = {
   /** Danh sách chính chủ không chứa giấy tờ hoặc dữ liệu booking của người khác. */
   async listCustomer(req, res) { res.json(await BookingModel.list(validate.list(req.query), { customerId: req.user.id })); },
   /** Chi tiết lấy quyền sở hữu từ JWT; đối tượng không thuộc khách trả cùng lỗi 404. */
-  async detailCustomer(req, res) { res.json({ data: await service.getBooking(validate.id(req.params.id, 'Booking'), { customerId: req.user.id }) }); },
+  async detailCustomer(req, res) {
+    const booking = await service.getBooking(validate.id(req.params.id, 'Booking'), { customerId: req.user.id });
+    const payment = getPaymentConfig();
+    res.json({ data: { ...booking, payment_enabled: payment.enabled && Boolean(payment.webhookSecret) } });
+  },
   /** Hủy đơn chính chủ trước giờ khởi hành, hoàn chỗ và yêu cầu hoàn tiền nếu cần. */
   async cancelCustomer(req, res) { res.json({ data: await service.cancelBooking(validate.id(req.params.id, 'Booking'), { customerId: req.user.id, reason: validate.cancellation(req.body) }) }); },
   /** Nhân viên xem booking sau khi router kiểm tra bookings.read. */

@@ -1,4 +1,19 @@
-const { hkdfSync } = require('node:crypto');
+const { hkdfSync, randomUUID } = require('node:crypto');
+
+const MOCK_PAYMENT_METHODS = Object.freeze(['bank', 'momo', 'visa', 'qr']);
+
+/** Lưu lựa chọn vào mã tham chiếu nội bộ. Cổng đối soát vẫn là mock. */
+function createMockReference(method) {
+    const prefix = method ? `PAY-${method.toUpperCase()}` : 'PAY';
+    return `${prefix}-${randomUUID()}`;
+}
+
+/** Giao dịch cũ và giao dịch từ cổng thật không có phương thức mô phỏng. */
+function mockPaymentMethod(payment) {
+    if (payment.payment_gateway !== 'mock') return null;
+    const match = /^PAY-(BANK|MOMO|VISA|QR)-[0-9a-f-]{36}$/.exec(payment.payment_reference);
+    return match ? match[1].toLowerCase() : null;
+}
 
 /**
  * Chỉ bật cổng thanh toán mô phỏng trong môi trường phát triển/kiểm thử.
@@ -22,4 +37,4 @@ function requireMockPayments() {
     return config;
 }
 
-module.exports = { getPaymentConfig, requireMockPayments };
+module.exports = { getPaymentConfig, requireMockPayments, MOCK_PAYMENT_METHODS, createMockReference, mockPaymentMethod };

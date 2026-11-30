@@ -20,13 +20,14 @@ function fixture(t) {
 
 test('nguồn HTML bài viết có title/description/canonical và nội dung trước khi chạy JS', async t => {
   fixture(t);
-  t.mock.method(Content, 'article', async () => ({ slug: 'bai-viet', title: 'Bài viết mới', content: 'Nội dung công khai', author_name: 'Tác giả', published_at: '2030-01-01 08:00:00' }));
+  t.mock.method(Content, 'article', async () => ({ slug: 'bai-viet', title: 'Bài viết mới', content: '## Chuẩn bị <trước chuyến đi>\n\nNội dung công khai', author_name: 'Tác giả', published_at: '2030-01-01 08:00:00' }));
   const res = await fetch(base + '/articles/bai-viet');
   const html = await res.text();
   assert.equal(res.status, 200);
   assert.match(html, /Bài viết mới \| Công ty Tour/);
   assert.match(html, /https:\/\/tour.example\/articles\/bai-viet/);
-  assert.match(html, /Nội dung công khai/); assert.match(html, /application\/ld\+json/);
+  assert.match(html, /<h2>Chuẩn bị &lt;trước chuyến đi&gt;<\/h2><p>Nội dung công khai<\/p>/);
+  assert.match(html, /application\/ld\+json/);
 });
 
 test('trang riêng được noindex và không có nội dung booking trong HTML ban đầu', async t => {

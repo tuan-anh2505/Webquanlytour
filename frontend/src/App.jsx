@@ -10,6 +10,7 @@ import { BookingStartPage } from './pages/customer/BookingStartPage';
 import { BookingsPage } from './pages/customer/BookingsPage';
 import { BookingDetailPage } from './pages/customer/BookingDetailPage';
 import { PaymentPage } from './pages/customer/PaymentPage';
+import { CheckoutPage } from './pages/customer/CheckoutPage';
 import { PaymentsPage } from './pages/admin/PaymentsPage';
 import { AdminHomePage } from './pages/admin/AdminHomePage';
 import { CategoriesPage } from './pages/admin/CategoriesPage';
@@ -59,7 +60,10 @@ export default function App() {
     <Route path="search" element={<SearchPage />} />
     <Route path="login" element={<AuthPage />} />
     <Route path="register" element={<AuthPage register />} />
-    <Route element={<ProtectedRoute />}><Route path="account" element={<AccountPage />} /><Route path="booking/start" element={<BookingStartPage />} /><Route path="bookings" element={<BookingsPage />} /><Route path="bookings/:id" element={<BookingDetailPage />} /><Route path="payments/:reference" element={<PaymentPage />} /><Route path="wishlist" element={<WishlistPage />} /><Route path="notifications" element={<NotificationsPage />} /><Route path="account/reviews" element={<MyReviewsPage />} /></Route>
+    <Route element={<ProtectedRoute />}>
+      <Route path="bookings/:id/checkout" element={<CheckoutPage />} />
+      <Route path="account" element={<AccountPage />} /><Route path="booking/start" element={<BookingStartPage />} /><Route path="bookings" element={<BookingsPage />} /><Route path="bookings/:id" element={<BookingDetailPage />} /><Route path="payments/:reference" element={<PaymentPage />} /><Route path="wishlist" element={<WishlistPage />} /><Route path="notifications" element={<NotificationsPage />} /><Route path="account/reviews" element={<MyReviewsPage />} />
+    </Route>
     <Route path="*" element={<div className="container narrow page-space"><span className="eyebrow">404</span><h1>Chưa tìm thấy trang này</h1><p>Đường dẫn có thể đã thay đổi. Mời bạn tiếp tục khám phá các hành trình.</p><Link className="button" to="/">Về trang chủ</Link></div>} />
   </Route></Routes></>;
 }

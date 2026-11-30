@@ -1,12 +1,11 @@
 const service = require('../services/paymentService');
 const validate = require('../validators/paymentValidator');
-const { userId, objectBody, allowFields } = require('../validators/authValidator');
+const { userId } = require('../validators/authValidator');
 
 /** Tạo hoặc lấy lại phiên thanh toán từ giá chốt trong booking, không nhận giá client. */
 async function create(req, res) {
-    const body = req.body == null ? {} : objectBody(req.body);
-    allowFields(body, []);
-    res.status(201).json({ data: await service.create(userId(req.params.id), req.user.id) });
+    const method = validate.create(req.body);
+    res.status(201).json({ data: await service.create(userId(req.params.id), req.user.id, method) });
 }
 
 /** Khách chỉ đọc hóa đơn của chính mình. */

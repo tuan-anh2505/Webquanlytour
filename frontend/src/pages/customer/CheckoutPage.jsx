@@ -1,0 +1,106 @@
+import { useRef, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useResource } from '../../hooks/useResource';
+import { useServerClock } from '../../hooks/useServerClock';
+import { HoldCountdown } from '../../components/BookingRecord';
+import { Feedback, RequestState } from '../../components/Feedback';
+import { api } from '../../services/api';
+import { holdSeconds } from '../../services/booking';
+import { dateTime, money } from '../../services/format';
+import { findPaymentMethod, paymentMethods } from '../../services/payment';
+import './checkout.css';
+
+/** Chọn phương thức trước khi tạo giao dịch. Số tiền và quyền giữ chỗ do server kiểm tra. */
+export function CheckoutPage() {
+  const { id } = useParams();
+  const bookingPath = '/bookings/' + encodeURIComponent(id);
+  const resource = useResource(bookingPath);
+
+  return <div className="container page-space checkout-page">
+    <Link className="text-button" to={bookingPath}>Về chi tiết đặt chỗ</Link>
+    <h1>Chọn phương thức thanh toán</h1>
+    <RequestState resource={resource}>
+      {resource.data && <CheckoutForm key={id} booking={resource.data} bookingPath={bookingPath} reload={resource.reload} />}
+    </RequestState>
+  </div>;
+}
+
+/** Giao dịch đang xử lý được tiếp tục bằng đúng phương thức đã lưu. */
+function CheckoutForm({ booking, bookingPath, reload }) {
+  const navigate = useNavigate();
+  const serverNow = useServerClock(booking.server_now);
+  const [method, setMethod] = useState('');
+  const [state, setState] = useState({});
+  const submitting = useRef(false);
+  const existing = booking.payments?.find(payment => payment.status === 'processing');
+  const existingMethod = findPaymentMethod(existing?.payment_method);
+  const checkoutAllowed = booking.status === 'pending'
+    && Number(booking.total_price) > 0
+    && holdSeconds(booking.hold_expires_at, serverNow) > 0;
+
+  async function continueToPayment(event) {
+    event.preventDefault();
+    if (!method || submitting.current || !checkoutAllowed || booking.payment_enabled === false) return;
+    submitting.current = true;
+    setState({ saving: true });
+    try {
+      const { data: payment } = await api.post(bookingPath + '/payments', { method });
+      // Giao dịch cũ chưa có phương thức lưu trong mã. URL giữ lựa chọn khi tải lại trang.
+      const query = payment.payment_method ? '' : '?' + new URLSearchParams({ method });
+      navigate('/payments/' + encodeURIComponent(payment.payment_reference) + query);
+    } catch (error) {
+      setState({ error: error.message });
+      if (error.status === 409) reload();
+    } finally {
+      submitting.current = false;
+    }
+  }
+
+  return <div className="checkout-grid">
+    <section className="panel checkout-options" aria-label="Phương thức thanh toán">
+      <Feedback {...state} />
+      {!checkoutAllowed ? (
+        <p>Đặt chỗ này không còn khoản thanh toán đang chờ xử lý. <Link className="text-button" to={bookingPath}>Xem trạng thái đặt chỗ</Link></p>
+      ) : booking.payment_enabled === false ? (
+        <p role="status">Thanh toán trực tuyến hiện chưa khả dụng.</p>
+      ) : existingMethod ? (
+        <>
+          <h2>Tiếp tục giao dịch</h2>
+          <p>Phương thức đã chọn là <strong>{existingMethod.name}</strong>.</p>
+          <Link className="button" to={'/payments/' + encodeURIComponent(existing.payment_reference)}>Tiếp tục thanh toán</Link>
+        </>
+      ) : (
+        <form onSubmit={continueToPayment}>
+          <fieldset disabled={state.saving} className="payment-methods">
+            <legend>Phương thức khả dụng</legend>
+            {paymentMethods.map(option => (
+              <label className={`payment-method payment-method-${option.id}`} key={option.id}>
+                <input type="radio" name="method" value={option.id} checked={method === option.id} onChange={() => setMethod(option.id)} required />
+                <span className="payment-method-mark" aria-hidden="true">{option.mark}</span>
+                <span className="payment-method-text">
+                  <strong>{option.name}</strong>
+                  <span>{option.description}</span>
+                </span>
+              </label>
+            ))}
+          </fieldset>
+          <p className="checkout-mode">Môi trường kiểm thử · Không thu tiền</p>
+          <button className="button checkout-continue" disabled={!method || state.saving}>
+            {state.saving ? 'Đang mở giao dịch…' : 'Tiếp tục'}
+          </button>
+        </form>
+      )}
+    </section>
+    <aside className="panel checkout-summary">
+      <span className="eyebrow">ĐẶT CHỖ CỦA BẠN</span>
+      <h2>{booking.tour_title}</h2>
+      <dl>
+        <div><dt>Mã đặt chỗ</dt><dd>{booking.booking_code}</dd></div>
+        <div><dt>Khởi hành</dt><dd>{dateTime(booking.departure_date, true)}</dd></div>
+        <div><dt>Số chỗ</dt><dd>{booking.seat_count}</dd></div>
+        <div className="checkout-total"><dt>Tổng thanh toán</dt><dd>{money(booking.total_price)}</dd></div>
+      </dl>
+      {booking.status === 'pending' && booking.hold_expires_at && <HoldCountdown expiresAt={booking.hold_expires_at} serverNow={booking.server_now} />}
+    </aside>
+  </div>;
+}

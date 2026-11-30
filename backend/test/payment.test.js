@@ -116,6 +116,22 @@ test('lần gọi tạo payment lặp/đồng thời dùng cùng giao dịch và
     assert.equal(first.amount, '100.01');
     assert.equal(first.checkout_path, `/payments/${first.payment_reference}`);
     assert.equal(first.mode, 'mock');
+    assert.equal(first.payment_method, null);
+});
+
+test('giữ phương thức đã chọn khi đọc lại giao dịch và khi hai tab chọn khác nhau', async (t) => {
+    const state = fixture(t);
+    const original = await service.create('3', '10', 'qr');
+    const resumed = await service.create('3', '10', 'visa');
+    assert.equal(state.inserts, 1);
+    assert.equal(resumed.payment_reference, original.payment_reference);
+    assert.equal(resumed.payment_method, 'qr');
+    assert.equal(resumed.payment_gateway, 'mock');
+
+    await service.simulate(original.payment_reference, '10', 'failed');
+    const retry = await service.create('3', '10', 'momo');
+    assert.notEqual(retry.payment_reference, original.payment_reference);
+    assert.equal(retry.payment_method, 'momo');
 });
 
 test('sai chủ sở hữu hoặc booking miễn phí không được tạo giao dịch', async (t) => {
@@ -334,6 +350,10 @@ test('production luôn tắt mock dù cấu hình yêu cầu bật, không tạo
 });
 
 test('validator chặn giá/trạng thái booking từ client và tính tiền bằng BigInt chính xác', () => {
+    for (const method of ['bank', 'momo', 'visa', 'qr']) assert.equal(validate.create({ method }), method);
+    assert.equal(validate.create({}), null);
+    assert.throws(() => validate.create({ method: 'cash' }), { status: 400 });
+    assert.throws(() => validate.create({ method: 'visa', card_number: '123' }), { status: 400 });
     assert.equal(validate.cents('9999999999.99'), 999999999999n);
     assert.throws(() => validate.simulation({ outcome: 'success', amount: '1' }), { status: 400 });
     assert.throws(() => validate.refund({ amount: 1 }), { status: 400 });

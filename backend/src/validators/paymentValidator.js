@@ -1,4 +1,15 @@
 const base = require('./authValidator');
+const { MOCK_PAYMENT_METHODS } = require('../config/payment');
+
+/** Chấp nhận phương thức từ danh sách cố định. Body trống dành cho client cũ. */
+function create(body) {
+    if (body == null) return null;
+    base.objectBody(body);
+    base.allowFields(body, ['method']);
+    if (!Object.hasOwn(body, 'method')) return null;
+    if (!MOCK_PAYMENT_METHODS.includes(body.method)) throw base.validationError('Phương thức thanh toán không hợp lệ.');
+    return body.method;
+}
 
 /** Chuẩn hóa mã giao dịch để không cho URL/query tùy ý đi vào truy vấn. */
 function reference(value) {
@@ -61,4 +72,4 @@ function listQuery(query) {
     return { page, limit, status, q };
 }
 
-module.exports = { reference, cents, webhook, simulation, refund, listQuery };
+module.exports = { create, reference, cents, webhook, simulation, refund, listQuery };

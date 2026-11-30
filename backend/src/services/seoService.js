@@ -10,6 +10,15 @@ function escape(value = '') { return String(value).replace(/[&<>"']/g, char => (
 function jsonLd(value) { return JSON.stringify(value).replace(/</g, '\\u003c'); }
 function siteUrl() { return getMailConfig().siteUrl; }
 
+/** Hiển thị tiêu đề và đoạn văn trong cùng định dạng văn bản thuần với trang React. */
+function articleBody(content) {
+  return String(content || '').trim().split(/\r?\n(?:[ \t]*\r?\n)+/).map(block => {
+    const heading = /^## ([^\r\n]+)$/.exec(block);
+    if (heading) return `<h2>${escape(heading[1])}</h2>`;
+    return `<p>${escape(block).replace(/\r?\n/g, '<br>')}</p>`;
+  }).join('');
+}
+
 /** Metadata theo cùng dữ liệu công khai với người dùng, không cloaking theo User-Agent. */
 async function metadata(route) {
   const company = await Tour.company();
@@ -34,7 +43,7 @@ async function metadata(route) {
     result.canonical = `${base}/articles/${encodeURIComponent(article.slug)}`;
     result.image = article.cover_image_url;
     result.index = true;
-    result.content = `<article><h1>${escape(article.title)}</h1><p>${escape(article.summary || '')}</p><p>${escape(article.content).replace(/\n/g, '<br>')}</p></article>`;
+    result.content = `<article><h1>${escape(article.title)}</h1><p>${escape(article.summary || '')}</p>${articleBody(article.content)}</article>`;
     result.data = { '@context': 'https://schema.org', '@type': 'Article', headline: article.title, description: result.description, mainEntityOfPage: result.canonical, author: { '@type': 'Person', name: article.author_name }, ...(article.cover_image_url ? { image: article.cover_image_url } : {}), ...(article.published_at ? { datePublished: article.published_at.replace(' ', 'T') + '+07:00' } : {}) };
   } else if (route === '/articles') result.title = `Tin tức & cẩm nang | ${name}`;
   return result;
@@ -68,8 +77,9 @@ function attach(app) {
   const dist = path.resolve(__dirname, '../../../frontend/dist');
   app.use('/assets', require('express').static(path.join(dist, 'assets'), { fallthrough: false, index: false }));
   app.use('/images', require('express').static(path.join(dist, 'images'), { fallthrough: false, index: false }));
+  app.use('/media', require('express').static(path.join(dist, 'media'), { fallthrough: false, index: false }));
   app.get('/image-credits.json', (req,res) => res.sendFile(path.join(dist,'image-credits.json')));
-  app.get(/^(?!\/api(?:\/|$)|\/assets(?:\/|$)|\/images(?:\/|$)).*/, async (req, res, next) => {
+  app.get(/^(?!\/api(?:\/|$)|\/assets(?:\/|$)|\/images(?:\/|$)|\/media(?:\/|$)).*/, async (req, res, next) => {
     try {
       const template = await fs.readFile(path.join(dist, 'index.html'), 'utf8');
       const meta = await metadata(req.path);

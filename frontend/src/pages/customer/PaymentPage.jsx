@@ -1,39 +1,152 @@
-import { useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { useRef, useState } from 'react';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useResource } from '../../hooks/useResource';
 import { useAuth } from '../../hooks/useAuth';
+import { useServerClock } from '../../hooks/useServerClock';
 import { api } from '../../services/api';
 import { Feedback, RequestState } from '../../components/Feedback';
 import { FormField } from '../../components/FormField';
-import { bookingStatuses, paymentStatuses, refundStatuses, friendlyRefundReason } from '../../services/booking';
+import { bookingStatuses, paymentStatuses, refundStatuses, friendlyRefundReason, holdSeconds } from '../../services/booking';
 import { money, dateTime } from '../../services/format';
+import { findPaymentMethod } from '../../services/payment';
 
-/** Checkout mô phỏng dùng đúng giao dịch server tạo; không nhập thẻ hoặc tự xác nhận đã trả tiền. */
+/** Đọc giao dịch của đúng phiên rồi xác nhận qua bộ mô phỏng đã có. */
 export function PaymentPage({ manage = false }) {
   const { reference } = useParams();
-  const { can } = useAuth();
   const base = (manage ? '/manage/payments/' : '/payments/') + encodeURIComponent(reference);
   const resource = useResource(base);
   const payment = resource.data;
+  const bookingPath = payment?.booking_id ? '/bookings/' + payment.booking_id : '/bookings';
+
+  return <div className={manage ? '' : 'container narrow page-space'}>
+    <Link className="text-button" to={manage ? '/admin/payments' : bookingPath}>
+      {manage ? 'Về danh sách giao dịch' : 'Về đặt chỗ của bạn'}
+    </Link>
+    <div className="page-heading">
+      <h1>{manage ? 'Chi tiết giao dịch' : 'Thanh toán'}</h1>
+      <button className="button small secondary" onClick={resource.reload}>Làm mới</button>
+    </div>
+    <RequestState resource={resource}>
+      {payment && <PaymentRecord key={reference} payment={payment} manage={manage} base={base} reload={resource.reload} />}
+    </RequestState>
+  </div>;
+}
+
+function PaymentRecord({ payment, manage, base, reload }) {
+  const { can } = useAuth();
+  const [params] = useSearchParams();
   const [state, setState] = useState({});
   const [refunding, setRefunding] = useState(false);
-  const canMockPay = !manage && payment?.mode === 'mock' && payment?.status === 'processing' && payment?.booking?.status === 'pending';
-  const canRefund = manage && can('payments.write') && payment?.mode === 'mock' && payment?.status === 'success' && payment?.refunds?.some(refund => refund.status === 'requested') && !payment?.refunds?.some(refund => refund.status === 'success');
+  const [result, setResult] = useState(null);
+  const submitting = useRef(false);
+  // Sau webhook, hiển thị bản ghi server vừa trả về. Khi làm mới trang sẽ đọc lại API.
+  const current = result || payment;
+  const simulated = current.payment_gateway === 'mock';
+  const legacyMethod = simulated && !manage ? params.get('method') : null;
+  const method = findPaymentMethod(current.payment_method || legacyMethod);
+  const booking = current.booking;
+  const bookingPath = (manage ? '/admin/bookings/' : '/bookings/') + current.booking_id;
+  const serverNow = useServerClock(current.server_now);
+  const holdOpen = holdSeconds(booking?.hold_expires_at, serverNow) > 0;
+  const pending = !manage && simulated && current.status === 'processing' && booking?.status === 'pending';
+  const canMockPay = pending && current.mode === 'mock' && holdOpen;
+  const canRefund = manage && can('payments.write') && current.mode === 'mock' && simulated
+    && current.status === 'success'
+    && current.refunds?.some(refund => refund.status === 'requested');
 
-  /** Yêu cầu mô phỏng kết quả; chỉ hiển thị kết quả sau khi server xử lý webhook có chữ ký. */
+  /** Server xác minh và ghi nhận kết quả trước khi hiển thị trạng thái mới. */
   async function simulate(outcome) {
+    if (!canMockPay || !method || submitting.current) return;
+    submitting.current = true;
     setState({ saving: true });
-    try { await api.post(base + '/simulate', { outcome }); setState({ success: 'Đã xử lý kết quả thử nghiệm. Trạng thái bên dưới được đọc lại từ server.' }); resource.reload(); }
-    catch (error) { setState({ error: error.message }); resource.reload(); }
+    try {
+      const { data } = await api.post(base + '/simulate', { outcome });
+      setResult(data);
+      setState({});
+    } catch (error) {
+      setState({ error: error.message });
+    } finally {
+      submitting.current = false;
+    }
   }
-  /** Xác nhận hoàn tiền trong sandbox; không đại diện việc chuyển tiền ngân hàng thật. */
+
+  /** Người vận hành chỉ xử lý yêu cầu hoàn tiền của cổng kiểm thử. */
   async function refund(event) {
     event.preventDefault();
+    if (submitting.current) return;
+    submitting.current = true;
     const reason = new FormData(event.currentTarget).get('reason');
     setState({ saving: true });
-    try { await api.post(base + '/refund', { reason }); setRefunding(false); setState({ success: 'Đã xử lý hoàn tiền thử nghiệm. Không có giao dịch ngân hàng thật.' }); resource.reload(); }
-    catch (error) { setState({ error: error.message }); }
+    try {
+      const { data } = await api.post(base + '/refund', { reason });
+      setResult(data);
+      setRefunding(false);
+      setState({ success: 'Đã ghi nhận hoàn tiền trong môi trường kiểm thử.' });
+    } catch (error) {
+      setState({ error: error.message });
+    } finally {
+      submitting.current = false;
+    }
   }
 
-  return <div className={manage ? '' : 'container narrow page-space'}><Link className="text-button" to={manage ? '/admin/payments' : payment?.booking_id ? '/bookings/' + payment.booking_id : '/bookings'}>← {manage ? 'Danh sách giao dịch' : 'Booking của tôi'}</Link><div className="page-heading"><h1>{manage ? 'Chi tiết giao dịch' : 'Thanh toán thử nghiệm'}</h1><button className="button small secondary" onClick={resource.reload}>Làm mới</button></div><Feedback {...state} /><RequestState resource={resource}>{payment && <><section className="panel"><div className="sandbox-label">MÔI TRƯỜNG THỬ NGHIỆM · KHÔNG THU TIỀN THẬT</div><h2>{payment.payment_reference}</h2><div className="payment-amount">{money(payment.amount)}</div><dl className="profile-details"><div><dt>Trạng thái giao dịch</dt><dd><span className={'badge ' + payment.status}>{paymentStatuses[payment.status] || payment.status}</span></dd></div><div><dt>Booking</dt><dd><Link className="text-button" to={(manage ? '/admin/bookings/' : '/bookings/') + payment.booking_id}>{payment.booking?.booking_code || payment.booking_id}</Link></dd></div><div><dt>Trạng thái booking</dt><dd>{bookingStatuses[payment.booking?.status] || 'Đang cập nhật'}</dd></div>{payment.paid_at && <div><dt>Thời điểm ghi nhận</dt><dd>{dateTime(payment.paid_at, true)}</dd></div>}</dl>{payment.status === 'success' && payment.booking?.status === 'confirmed' && <div className="notice success">Thanh toán thử nghiệm đã thành công và booking đã được xác nhận.</div>}{payment.status === 'success' && ['cancelled', 'expired'].includes(payment.booking?.status) && <div className="notice info">Giao dịch được ghi nhận thành công sau khi booking không còn giữ chỗ. Booking không được mở lại; vui lòng theo dõi yêu cầu hoàn tiền.</div>}{payment.status === 'failed' && <div className="notice error">Giao dịch thử nghiệm không thành công. Bạn có thể trở lại booking để tạo giao dịch khác khi còn hạn giữ chỗ.</div>}{payment.mode !== 'mock' && <div className="notice info">Chức năng mô phỏng đang tắt ở môi trường này.</div>}{canMockPay && <><p className="muted">Chọn kết quả để kiểm tra luồng thanh toán. Không nhập số thẻ, OTP hoặc thông tin ngân hàng.</p><div className="button-row"><button className="button" onClick={() => simulate('success')} disabled={state.saving}>Mô phỏng thành công</button><button className="button secondary" onClick={() => simulate('failed')} disabled={state.saving}>Mô phỏng thất bại</button></div></>}{canRefund && <button className="button secondary" disabled={state.saving} onClick={() => setRefunding(true)}>Xác nhận hoàn tiền thử nghiệm</button>}{refunding && canRefund && <form className="editor-form" onSubmit={refund}><h3>Hoàn tiền trong sandbox</h3><FormField label="Ghi chú hoàn tiền" name="reason" as="textarea" rows={3} maxLength={500} required /><label className="checkbox"><input type="checkbox" required /><span>Tôi xác nhận xử lý hoàn tiền mô phỏng, không chuyển tiền thật.</span></label><div className="button-row"><button className="button" disabled={state.saving}>Xác nhận hoàn tiền thử nghiệm</button><button className="text-button" type="button" onClick={() => setRefunding(false)}>Đóng</button></div></form>}</section>{payment.refunds?.length > 0 && <section className="panel"><h2>Trạng thái hoàn tiền</h2>{payment.refunds.map(refund => <div className="notice info" key={refund.id}><strong>{money(refund.amount)} · {refundStatuses[refund.status] || refund.status}</strong>{refund.reason && <p>{friendlyRefundReason(refund.reason)}</p>}<small>{refund.status === 'success' ? 'Kết quả mô phỏng; không có giao dịch ngân hàng thật.' : 'Yêu cầu đang được xử lý, chưa xác nhận đã hoàn tiền.'}</small></div>)}</section>}</>}</RequestState></div>;
+  return <>
+    <Feedback {...state} />
+    <section className="panel">
+      {simulated && <p className="checkout-mode">Môi trường kiểm thử · Không thu tiền</p>}
+      <h2>{method?.name || 'Thông tin thanh toán'}</h2>
+      <div className="payment-amount">{money(current.amount)}</div>
+      <dl className="profile-details">
+        <div><dt>Mã giao dịch</dt><dd className="payment-reference">{current.payment_reference}</dd></div>
+        <div><dt>Giao dịch</dt><dd><span className={'badge ' + current.status}>{paymentStatuses[current.status] || current.status}</span></dd></div>
+        <div><dt>Mã đặt chỗ</dt><dd><Link className="text-button" to={bookingPath}>{booking?.booking_code || current.booking_id}</Link></dd></div>
+        <div><dt>Đặt chỗ</dt><dd>{bookingStatuses[booking?.status] || 'Đang cập nhật'}</dd></div>
+        {current.paid_at && <div><dt>Thời điểm ghi nhận</dt><dd>{dateTime(current.paid_at, true)}</dd></div>}
+      </dl>
+
+      {current.status === 'success' && booking?.status === 'confirmed' &&
+        <div className="notice success">Đã ghi nhận thanh toán và xác nhận đặt chỗ.</div>}
+      {current.status === 'success' && ['cancelled', 'expired'].includes(booking?.status) &&
+        <div className="notice info">Thanh toán được ghi nhận sau khi thời hạn giữ chỗ kết thúc. Vui lòng theo dõi yêu cầu hoàn tiền.</div>}
+      {current.status === 'failed' && <div className="notice error">
+        Giao dịch không thành công.
+        {!manage && booking?.status === 'pending' && holdOpen && current.mode === 'mock' &&
+          <> <Link className="text-button" to={bookingPath + '/checkout'}>Chọn phương thức để thử lại</Link></>}
+      </div>}
+      {pending && current.mode !== 'mock' && <p className="notice info">Thanh toán trực tuyến hiện chưa khả dụng.</p>}
+      {pending && !holdOpen && <p className="notice info">Thời gian giữ chỗ đã kết thúc. <Link className="text-button" to={bookingPath}>Kiểm tra đặt chỗ</Link></p>}
+
+      {canMockPay && !method && <Link className="button" to={bookingPath + '/checkout'}>Chọn phương thức thanh toán</Link>}
+      {canMockPay && method && <section className="payment-confirm">
+        <h3>Xác nhận thanh toán thử nghiệm</h3>
+        {method.id === 'qr' && <figure className="payment-qr">
+          <img src="/images/checkout/qr-kiem-thu.png" width="176" height="176" alt="Mã QR chứa thông báo kiểm thử thanh toán" />
+          <figcaption>Mã kiểm thử · Không chuyển tiền</figcaption>
+        </figure>}
+        <p>Chọn kết quả để kiểm tra trạng thái đặt chỗ sau thanh toán.</p>
+        <div className="button-row">
+          <button className="button" onClick={() => simulate('success')} disabled={state.saving}>Mô phỏng thành công</button>
+          <button className="button secondary" onClick={() => simulate('failed')} disabled={state.saving}>Mô phỏng thất bại</button>
+        </div>
+      </section>}
+
+      {canRefund && !refunding && <button className="button secondary" disabled={state.saving} onClick={() => setRefunding(true)}>Xử lý hoàn tiền</button>}
+      {refunding && canRefund && <form className="editor-form" onSubmit={refund}>
+        <h3>Xác nhận hoàn tiền kiểm thử</h3>
+        <FormField label="Ghi chú hoàn tiền" name="reason" as="textarea" rows={3} maxLength={500} required />
+        <label className="checkbox"><input type="checkbox" required /><span>Tôi xác nhận ghi nhận kết quả mô phỏng.</span></label>
+        <div className="button-row">
+          <button className="button" disabled={state.saving}>Xác nhận hoàn tiền</button>
+          <button className="text-button" type="button" onClick={() => setRefunding(false)}>Đóng</button>
+        </div>
+      </form>}
+    </section>
+
+    {current.refunds?.length > 0 && <section className="panel">
+      <h2>Trạng thái hoàn tiền</h2>
+      {current.refunds.map(refund => <div className="notice info" key={refund.id}>
+        <strong>{money(refund.amount)} · {refundStatuses[refund.status] || refund.status}</strong>
+        {refund.reason && <p>{friendlyRefundReason(refund.reason)}</p>}
+      </div>)}
+    </section>}
+  </>;
 }
