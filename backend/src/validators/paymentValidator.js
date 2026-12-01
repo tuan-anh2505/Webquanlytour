@@ -11,6 +11,13 @@ function create(body) {
     return body.method;
 }
 
+/** Đổi phương thức cần một lựa chọn cụ thể từ khách. */
+function changeMethod(body) {
+    const method = create(body);
+    if (!method) throw base.validationError('Vui lòng chọn phương thức thanh toán.');
+    return method;
+}
+
 /** Chuẩn hóa mã giao dịch để không cho URL/query tùy ý đi vào truy vấn. */
 function reference(value) {
     if (typeof value !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(value)) {
@@ -72,4 +79,4 @@ function listQuery(query) {
     return { page, limit, status, q };
 }
 
-module.exports = { create, reference, cents, webhook, simulation, refund, listQuery };
+module.exports = { create, changeMethod, reference, cents, webhook, simulation, refund, listQuery };

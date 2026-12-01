@@ -7,6 +7,14 @@ import { usePageMeta } from '../../hooks/usePageMeta';
 import { Destinations, HomeStories } from '../../components/HomeCollections';
 import { DestinationFilms } from '../../components/DestinationFilms';
 
+const budgetInput = {
+  type: 'text',
+  inputMode: 'decimal',
+  pattern: '[0-9]{1,10}([.,][0-9]{1,2})?',
+  maxLength: 13,
+  title: 'Nhập số tiền, ví dụ 3500000'
+};
+
 /** Trang khám phá công khai; mọi thay đổi bộ lọc được lưu trong URL. */
 export function TourListPage() {
   const [params, setParams] = useSearchParams();
@@ -20,7 +28,10 @@ export function TourListPage() {
   function search(event) {
     event.preventDefault();
     const next = new URLSearchParams();
-    for (const [key, value] of new FormData(event.currentTarget)) if (String(value).trim()) next.set(key, String(value).trim());
+    for (const [key, value] of new FormData(event.currentTarget)) {
+      const text = String(value).trim();
+      if (text) next.set(key, key === 'min_price' || key === 'max_price' ? text.replace(',', '.') : text);
+    }
     setParams(next);
     requestAnimationFrame(() => document.getElementById('tours')?.scrollIntoView());
   }
@@ -38,7 +49,7 @@ export function TourListPage() {
             <option value="">Tất cả danh mục</option>
             {(categories.data || []).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
           </FormField>
-          <FormField label="Ngân sách tối đa (VND)" name="max_price" type="number" min="0" placeholder="Không giới hạn" defaultValue={params.get('max_price') || ''} />
+          <FormField label="Ngân sách tối đa (VND)" name="max_price" {...budgetInput} placeholder="Không giới hạn" defaultValue={params.get('max_price') || ''} />
           <button className="button coral">Tìm hành trình</button>
         </form>
       </div>
@@ -53,8 +64,8 @@ export function TourListPage() {
         <FormField label="Điểm đến" name="destination" placeholder="Bạn muốn đi đâu?" defaultValue={params.get('destination') || ''} maxLength={255} />
         <FormField label="Danh mục" name="category_id" as="select" defaultValue={params.get('category_id') || ''}><option value="">Tất cả danh mục</option>{(categories.data || []).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</FormField>
         <FormField label="Loại tour" name="tour_type" as="select" defaultValue={params.get('tour_type') || ''}><option value="">Tất cả loại tour</option><option value="domestic">Trong nước</option><option value="international">Quốc tế</option></FormField>
-        <FormField label="Giá từ (VND)" name="min_price" type="number" min="0" defaultValue={params.get('min_price') || ''} placeholder="Không giới hạn" />
-        <FormField label="Giá đến (VND)" name="max_price" type="number" min="0" defaultValue={params.get('max_price') || ''} placeholder="Không giới hạn" />
+        <FormField label="Giá từ (VND)" name="min_price" {...budgetInput} defaultValue={params.get('min_price') || ''} placeholder="Không giới hạn" />
+        <FormField label="Giá đến (VND)" name="max_price" {...budgetInput} defaultValue={params.get('max_price') || ''} placeholder="Không giới hạn" />
         <FormField label="Khởi hành từ" name="departure_from" type="date" defaultValue={params.get('departure_from') || ''} />
         <FormField label="Khởi hành đến" name="departure_to" type="date" defaultValue={params.get('departure_to') || ''} />
         <div className="filter-actions"><button className="button" type="submit">Tìm tour <span aria-hidden="true">→</span></button><button className="text-button" type="button" onClick={() => setParams({})}>Xóa bộ lọc</button></div>

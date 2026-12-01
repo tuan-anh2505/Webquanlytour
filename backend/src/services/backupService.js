@@ -6,6 +6,7 @@ const crypto = require('node:crypto');
 const pool = require('../config/db');
 const gzip = promisify(zlib.gzip), gunzip = promisify(zlib.gunzip);
 const backupDirectory = path.resolve(__dirname, '../../.artifacts/backups');
+const automaticBackupPattern = /^backup-auto-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-[a-f0-9]{6}\.json\.gz(?:\.enc)?$/;
 
 /** Chỉ chấp nhận tên bảng do MySQL cung cấp; không ghép tên từ HTTP vào SQL. */
 function identifier(name) { if (!/^[a-zA-Z0-9_]+$/.test(name)) throw new Error('Tên bảng không hợp lệ.'); return '`' + name + '`'; }
@@ -17,7 +18,7 @@ function encryptionKey() {
   return Buffer.from(value, 'hex');
 }
 /** Đọc snapshot nhất quán của các bảng InnoDB; không khóa ghi và không sửa database. */
-async function createBackup() {
+async function createBackup({ automatic = false } = {}) {
   const key = encryptionKey(), connection = await pool.getConnection();
   const snapshot = { format: 'webquanlytour-backup-v1', database: process.env.DB_NAME, createdAt: new Date().toISOString(), tables: [] };
   try {
@@ -35,17 +36,46 @@ async function createBackup() {
   let payload = await gzip(Buffer.from(JSON.stringify(snapshot)));
   if (key) { const iv = crypto.randomBytes(12), cipher = crypto.createCipheriv('aes-256-gcm', key, iv); payload = Buffer.concat([Buffer.from('WQT1'), iv, cipher.update(payload), cipher.final(), cipher.getAuthTag()]); }
   await fs.mkdir(backupDirectory, { recursive: true, mode: 0o700 });
-  const filename = `backup-${new Date().toISOString().replace(/[:.]/g, '-')}-${crypto.randomBytes(3).toString('hex')}.json.gz${key ? '.enc' : ''}`;
+  const filename = `backup-${automatic ? 'auto-' : ''}${snapshot.createdAt.replace(/[:.]/g, '-')}-${crypto.randomBytes(3).toString('hex')}.json.gz${key ? '.enc' : ''}`;
   const manifest = { filename, encrypted: Boolean(key), sha256: crypto.createHash('sha256').update(payload).digest('hex'), bytes: payload.length, createdAt: snapshot.createdAt, tables: snapshot.tables.map(table => ({ name: table.name, rows: table.rows.length })) };
-  await fs.writeFile(path.join(backupDirectory, filename), payload, { flag: 'wx', mode: 0o600 });
-  await fs.writeFile(path.join(backupDirectory, filename + '.manifest.json'), JSON.stringify(manifest, null, 2), { flag: 'wx', mode: 0o600 });
+  const payloadPath = path.join(backupDirectory, filename);
+  const manifestPath = path.join(backupDirectory, filename + '.manifest.json');
+  if (automatic) {
+    // Chỉ công bố bản tự động sau khi đã đọc lại và kiểm tra nội dung trên đĩa.
+    const file = await fs.open(payloadPath, 'wx', 0o600);
+    try {
+      try { await file.writeFile(payload); } finally { await file.close(); }
+      await decodeBackup(await fs.readFile(payloadPath), manifest);
+      manifest.source = 'automatic';
+      manifest.database = snapshot.database;
+      manifest.verifiedAt = new Date().toISOString();
+      const metadata = await fs.open(manifestPath, 'wx', 0o600);
+      try {
+        try { await metadata.writeFile(JSON.stringify(manifest, null, 2)); } finally { await metadata.close(); }
+      } catch (error) {
+        await fs.unlink(manifestPath);
+        throw error;
+      }
+    } catch (error) {
+      await fs.unlink(payloadPath);
+      throw error;
+    }
+  } else {
+    await fs.writeFile(payloadPath, payload, { flag: 'wx', mode: 0o600 });
+    await fs.writeFile(manifestPath, JSON.stringify(manifest, null, 2), { flag: 'wx', mode: 0o600 });
+  }
   return manifest;
 }
 /** Kiểm tra hash, giải mã, giải nén và đếm hàng; không thực thi câu SQL trong backup. */
 async function verifyBackup(filename) {
   if (path.basename(filename) !== filename || !/^backup-[a-zA-Z0-9.-]+\.json\.gz(?:\.enc)?$/.test(filename)) throw new Error('Tên backup không hợp lệ.');
   const manifest = JSON.parse(await fs.readFile(path.join(backupDirectory, filename + '.manifest.json'), 'utf8'));
-  let payload = await fs.readFile(path.join(backupDirectory, filename));
+  const payload = await fs.readFile(path.join(backupDirectory, filename));
+  return { manifest, snapshot: await decodeBackup(payload, manifest) };
+}
+
+/** Đọc và xác minh snapshot bằng metadata đã biết mà không phụ thuộc vị trí lưu. */
+async function decodeBackup(payload, manifest) {
   if (crypto.createHash('sha256').update(payload).digest('hex') !== manifest.sha256) throw new Error('Checksum backup không khớp.');
   if (manifest.encrypted) {
     const key = encryptionKey(); if (!key) throw new Error('Cần khóa backup để xác minh.');
@@ -56,6 +86,6 @@ async function verifyBackup(filename) {
   const snapshot = JSON.parse((await gunzip(payload)).toString('utf8'));
   if (snapshot.format !== 'webquanlytour-backup-v1' || snapshot.tables.length !== manifest.tables.length) throw new Error('Định dạng backup không hợp lệ.');
   for (const [index, table] of snapshot.tables.entries()) if (table.name !== manifest.tables[index].name || table.rows.length !== manifest.tables[index].rows) throw new Error('Số hàng backup không khớp.');
-  return { manifest, snapshot };
+  return snapshot;
 }
-module.exports = { createBackup, verifyBackup, backupDirectory, identifier };
+module.exports = { createBackup, verifyBackup, backupDirectory, automaticBackupPattern, identifier };

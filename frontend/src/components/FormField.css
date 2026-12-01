@@ -1,0 +1,8 @@
+/* Ẩn phần chữ của lịch trống khi nghỉ, giữ nguyên biểu tượng mở lịch và trạng thái focus. */
+.date-input[data-empty='true']:not(:focus) {
+  color: transparent;
+}
+
+.date-input[data-empty='true']:not(:focus)::-webkit-datetime-edit {
+  color: transparent;
+}

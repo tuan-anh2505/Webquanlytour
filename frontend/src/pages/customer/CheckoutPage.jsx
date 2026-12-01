@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useResource } from '../../hooks/useResource';
 import { useServerClock } from '../../hooks/useServerClock';
 import { HoldCountdown } from '../../components/BookingRecord';
@@ -25,32 +25,38 @@ export function CheckoutPage() {
   </div>;
 }
 
-/** Giao dịch đang xử lý được tiếp tục bằng đúng phương thức đã lưu. */
+/** Phương thức mới chỉ có hiệu lực sau khi server thay phiên đang chờ. */
 function CheckoutForm({ booking, bookingPath, reload }) {
   const navigate = useNavigate();
+  const [params] = useSearchParams();
   const serverNow = useServerClock(booking.server_now);
-  const [method, setMethod] = useState('');
-  const [state, setState] = useState({});
-  const submitting = useRef(false);
   const existing = booking.payments?.find(payment => payment.status === 'processing');
   const existingMethod = findPaymentMethod(existing?.payment_method);
+  const existingPath = existing ? '/payments/' + encodeURIComponent(existing.payment_reference) : null;
+  const changing = Boolean(existingPath && params.get('change') === '1');
+  const [method, setMethod] = useState(existingMethod?.id || '');
+  const [state, setState] = useState({});
+  const submitting = useRef(false);
   const checkoutAllowed = booking.status === 'pending'
     && Number(booking.total_price) > 0
     && holdSeconds(booking.hold_expires_at, serverNow) > 0;
+  const choosingNewMethod = method && method !== existingMethod?.id;
 
   async function continueToPayment(event) {
     event.preventDefault();
-    if (!method || submitting.current || !checkoutAllowed || booking.payment_enabled === false) return;
+    if (!choosingNewMethod || submitting.current || !checkoutAllowed || booking.payment_enabled === false || state.refreshNeeded) return;
     submitting.current = true;
     setState({ saving: true });
     try {
-      const { data: payment } = await api.post(bookingPath + '/payments', { method });
-      // Giao dịch cũ chưa có phương thức lưu trong mã. URL giữ lựa chọn khi tải lại trang.
+      const { data: payment } = existingPath
+        ? await api.patch(existingPath + '/method', { method })
+        : await api.post(bookingPath + '/payments', { method });
+      const paymentPath = '/payments/' + encodeURIComponent(payment.payment_reference);
+      // Giữ lựa chọn nếu một phiên đời cũ vừa được mở ở tab khác.
       const query = payment.payment_method ? '' : '?' + new URLSearchParams({ method });
-      navigate('/payments/' + encodeURIComponent(payment.payment_reference) + query);
+      navigate(paymentPath + query, { replace: Boolean(existingPath) });
     } catch (error) {
-      setState({ error: error.message });
-      if (error.status === 409) reload();
+      setState({ error: error.message, refreshNeeded: error.status === 409 });
     } finally {
       submitting.current = false;
     }
@@ -63,31 +69,36 @@ function CheckoutForm({ booking, bookingPath, reload }) {
         <p>Đặt chỗ này không còn khoản thanh toán đang chờ xử lý. <Link className="text-button" to={bookingPath}>Xem trạng thái đặt chỗ</Link></p>
       ) : booking.payment_enabled === false ? (
         <p role="status">Thanh toán trực tuyến hiện chưa khả dụng.</p>
-      ) : existingMethod ? (
+      ) : existingMethod && !changing ? (
         <>
           <h2>Tiếp tục giao dịch</h2>
           <p>Phương thức đã chọn là <strong>{existingMethod.name}</strong>.</p>
-          <Link className="button" to={'/payments/' + encodeURIComponent(existing.payment_reference)}>Tiếp tục thanh toán</Link>
+          <div className="button-row">
+            <Link className="button" to={existingPath}>Tiếp tục thanh toán</Link>
+            <Link className="button secondary" to={bookingPath + '/checkout?change=1'}>Đổi phương thức</Link>
+          </div>
         </>
       ) : (
         <form onSubmit={continueToPayment}>
           <fieldset disabled={state.saving} className="payment-methods">
-            <legend>Phương thức khả dụng</legend>
+            <legend>{changing ? 'Chọn phương thức mới' : 'Phương thức khả dụng'}</legend>
             {paymentMethods.map(option => (
               <label className={`payment-method payment-method-${option.id}`} key={option.id}>
                 <input type="radio" name="method" value={option.id} checked={method === option.id} onChange={() => setMethod(option.id)} required />
                 <span className="payment-method-mark" aria-hidden="true">{option.mark}</span>
                 <span className="payment-method-text">
-                  <strong>{option.name}</strong>
+                  <strong>{option.name}{option.id === existingMethod?.id && ' · Đang dùng'}</strong>
                   <span>{option.description}</span>
                 </span>
               </label>
             ))}
           </fieldset>
           <p className="checkout-mode">Môi trường kiểm thử · Không thu tiền</p>
-          <button className="button checkout-continue" disabled={!method || state.saving}>
-            {state.saving ? 'Đang mở giao dịch…' : 'Tiếp tục'}
+          <button className="button checkout-continue" disabled={!choosingNewMethod || state.saving || state.refreshNeeded}>
+            {state.saving ? 'Đang xử lý…' : changing ? 'Xác nhận đổi phương thức' : 'Tiếp tục'}
           </button>
+          {state.refreshNeeded && <button type="button" className="text-button" onClick={reload}>Tải lại trạng thái đặt chỗ</button>}
+          {changing && existingMethod && !state.saving && <Link className="text-button checkout-keep-method" to={existingPath}>Giữ phương thức hiện tại</Link>}
         </form>
       )}
     </section>

@@ -1,5 +1,5 @@
 const pool = require('../config/db');
-const { mockPaymentMethod } = require('../config/payment');
+const { mockPaymentMethod, mockReplacementReference } = require('../config/payment');
 const { isSampleBooking } = require('../config/sampleData');
 const validate = require('../validators/bookingValidator');
 
@@ -143,10 +143,15 @@ const BookingModel = {
     const [[passengers], [history], [payments], [refunds]] = await Promise.all([
       pool.query('SELECT id,booking_id,full_name,passenger_type,date_of_birth,gender,document_type,document_number,occupies_seat,unit_price FROM booking_passengers WHERE booking_id=? ORDER BY id', [bookingId]),
       pool.query('SELECT id,changed_by,old_status,new_status,note,created_at FROM booking_status_history WHERE booking_id=? ORDER BY id', [bookingId]),
-      pool.query('SELECT id,payment_reference,payment_gateway,amount,currency,status,paid_at,created_at FROM payments WHERE booking_id=? ORDER BY id DESC', [bookingId]),
+      pool.query('SELECT id,payment_reference,payment_gateway,provider_transaction_id,amount,currency,status,paid_at,created_at FROM payments WHERE booking_id=? ORDER BY id DESC', [bookingId]),
       pool.query('SELECT r.id,r.payment_id,r.amount,r.reason,r.status,r.created_at,r.processed_at FROM refunds r JOIN payments p ON p.id=r.payment_id WHERE p.booking_id=? ORDER BY r.id DESC', [bookingId])
     ]);
-    return { ...rows[0], passengers, history, payments: payments.map(payment => ({ ...payment, payment_method: mockPaymentMethod(payment) })), refunds };
+    const paymentHistory = payments.map(({ provider_transaction_id, ...payment }) => ({
+      ...payment,
+      payment_method: mockPaymentMethod(payment),
+      replaced: Boolean(mockReplacementReference({ ...payment, provider_transaction_id }))
+    }));
+    return { ...rows[0], passengers, history, payments: paymentHistory, refunds };
   }
 };
 

@@ -13,6 +13,13 @@ async function detail(req, res) {
     res.json({ data: await service.detail(validate.reference(req.params.reference), { customerId: req.user.id }) });
 }
 
+/** Đổi đúng giao dịch trong URL, dùng phiên Customer để kiểm tra quyền sở hữu. */
+async function changeMethod(req, res) {
+    const reference = validate.reference(req.params.reference);
+    const method = validate.changeMethod(req.body);
+    res.json({ data: await service.changeMethod(reference, req.user.id, method) });
+}
+
 /** Thao tác thử nghiệm được server ký và đi qua cùng bộ xác minh như webhook HTTP. */
 async function simulate(req, res) {
     res.json({ data: await service.simulate(validate.reference(req.params.reference), req.user.id, validate.simulation(req.body)) });
@@ -36,4 +43,4 @@ async function refund(req, res) {
     res.json({ data: await service.approveRefund(validate.reference(req.params.reference), validate.refund(req.body || {}), req.user.id) });
 }
 
-module.exports = { create, detail, simulate, webhook, listManage, detailManage, refund };
+module.exports = { create, detail, changeMethod, simulate, webhook, listManage, detailManage, refund };

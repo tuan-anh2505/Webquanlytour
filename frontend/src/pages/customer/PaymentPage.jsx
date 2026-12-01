@@ -6,9 +6,9 @@ import { useServerClock } from '../../hooks/useServerClock';
 import { api } from '../../services/api';
 import { Feedback, RequestState } from '../../components/Feedback';
 import { FormField } from '../../components/FormField';
-import { bookingStatuses, paymentStatuses, refundStatuses, friendlyRefundReason, holdSeconds } from '../../services/booking';
+import { bookingStatuses, refundStatuses, friendlyRefundReason, holdSeconds } from '../../services/booking';
 import { money, dateTime } from '../../services/format';
-import { findPaymentMethod } from '../../services/payment';
+import { findPaymentMethod, paymentStatusLabel } from '../../services/payment';
 
 /** Đọc giao dịch của đúng phiên rồi xác nhận qua bộ mô phỏng đã có. */
 export function PaymentPage({ manage = false }) {
@@ -65,6 +65,7 @@ function PaymentRecord({ payment, manage, base, reload }) {
       setState({});
     } catch (error) {
       setState({ error: error.message });
+      if (error.status === 409) reload();
     } finally {
       submitting.current = false;
     }
@@ -97,7 +98,7 @@ function PaymentRecord({ payment, manage, base, reload }) {
       <div className="payment-amount">{money(current.amount)}</div>
       <dl className="profile-details">
         <div><dt>Mã giao dịch</dt><dd className="payment-reference">{current.payment_reference}</dd></div>
-        <div><dt>Giao dịch</dt><dd><span className={'badge ' + current.status}>{paymentStatuses[current.status] || current.status}</span></dd></div>
+        <div><dt>Giao dịch</dt><dd><span className={current.replaced ? 'badge' : 'badge ' + current.status}>{paymentStatusLabel(current)}</span></dd></div>
         <div><dt>Mã đặt chỗ</dt><dd><Link className="text-button" to={bookingPath}>{booking?.booking_code || current.booking_id}</Link></dd></div>
         <div><dt>Đặt chỗ</dt><dd>{bookingStatuses[booking?.status] || 'Đang cập nhật'}</dd></div>
         {current.paid_at && <div><dt>Thời điểm ghi nhận</dt><dd>{dateTime(current.paid_at, true)}</dd></div>}
@@ -107,7 +108,12 @@ function PaymentRecord({ payment, manage, base, reload }) {
         <div className="notice success">Đã ghi nhận thanh toán và xác nhận đặt chỗ.</div>}
       {current.status === 'success' && ['cancelled', 'expired'].includes(booking?.status) &&
         <div className="notice info">Thanh toán được ghi nhận sau khi thời hạn giữ chỗ kết thúc. Vui lòng theo dõi yêu cầu hoàn tiền.</div>}
-      {current.status === 'failed' && <div className="notice error">
+      {current.replaced && <div className="notice info">
+        Phương thức thanh toán đã được đổi.
+        {!manage && booking?.status === 'pending' && holdOpen && current.mode === 'mock' &&
+          <> <Link className="text-button" to={bookingPath + '/checkout'}>Mở giao dịch đang chờ</Link></>}
+      </div>}
+      {current.status === 'failed' && !current.replaced && <div className="notice error">
         Giao dịch không thành công.
         {!manage && booking?.status === 'pending' && holdOpen && current.mode === 'mock' &&
           <> <Link className="text-button" to={bookingPath + '/checkout'}>Chọn phương thức để thử lại</Link></>}
@@ -126,6 +132,7 @@ function PaymentRecord({ payment, manage, base, reload }) {
         <div className="button-row">
           <button className="button" onClick={() => simulate('success')} disabled={state.saving}>Mô phỏng thành công</button>
           <button className="button secondary" onClick={() => simulate('failed')} disabled={state.saving}>Mô phỏng thất bại</button>
+          {!state.saving && <Link className="text-button" to={bookingPath + '/checkout?change=1'}>Đổi phương thức</Link>}
         </div>
       </section>}
 

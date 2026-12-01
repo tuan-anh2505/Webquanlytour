@@ -3,7 +3,10 @@ const pool = require('../config/db');
 const Booking = require('../models/BookingModel');
 const bookingService = require('./bookingService');
 const validate = require('../validators/paymentValidator');
-const { getPaymentConfig, requireMockPayments, createMockReference, mockPaymentMethod } = require('../config/payment');
+const {
+    getPaymentConfig, requireMockPayments, createMockReference, mockPaymentMethod,
+    mockReplacementMarker, mockReplacementReference
+} = require('../config/payment');
 const { isSampleBooking } = require('../config/sampleData');
 
 const PAYMENT_SELECT = `SELECT p.*,b.customer_id,b.booking_code,b.status AS booking_status,
@@ -11,6 +14,7 @@ const PAYMENT_SELECT = `SELECT p.*,b.customer_id,b.booking_code,b.status AS book
     DATE_FORMAT(CURRENT_TIMESTAMP, '%Y-%m-%d %H:%i:%s') AS server_now
     FROM payments p JOIN bookings b ON b.id=p.booking_id`;
 const DUPLICATE_REASON = '[DUPLICATE_PAYMENT]';
+const REPLACED_MESSAGE = 'Phương thức thanh toán đã được đổi. Vui lòng mở giao dịch mới từ đặt chỗ.';
 
 /** Lỗi HTTP nghiệp vụ, không chứa thông tin thẻ, chữ ký hay bí mật webhook. */
 function error(status, message) { return Object.assign(new Error(message), { status }); }
@@ -42,6 +46,7 @@ function publicPayment(payment, refunds = []) {
         id: payment.id, booking_id: payment.booking_id,
         payment_reference: payment.payment_reference, payment_gateway: payment.payment_gateway,
         payment_method: mockPaymentMethod(payment), server_now: payment.server_now,
+        replaced: Boolean(mockReplacementReference(payment)),
         amount: payment.amount, currency: payment.currency, status: payment.status,
         paid_at: payment.paid_at || null, created_at: payment.created_at,
         mode: config.mode, checkout_path: `/payments/${payment.payment_reference}`,
@@ -77,24 +82,84 @@ async function otherCoveringPayments(ctx, excludedPaymentId) {
     return covering;
 }
 
-/**
- * Mỗi booking chỉ có một lần thanh toán đang xử lý/thành công. Giá lấy từ snapshot booking,
- * việc gọi lặp hoặc hai tab đồng thời được serialize bằng khóa booking chung.
- */
+/** Đọc giao dịch giữ hiệu lực sau khi đã giữ khóa đặt chỗ. Giao dịch đã thu có ưu tiên. */
+async function lockActivePayments(ctx) {
+    const [rows] = await ctx.connection.query(
+        "SELECT * FROM payments WHERE booking_id=? AND status IN ('processing','success') ORDER BY (status='success') DESC,id DESC FOR UPDATE",
+        [ctx.booking.id]
+    );
+    return rows;
+}
+
+/** Mọi lần mở giao dịch đều lấy tiền và đơn vị tiền từ đặt chỗ đã khóa. */
+async function insertMockAttempt(ctx, reference) {
+    await ctx.connection.query(
+        "INSERT INTO payments (booking_id,payment_reference,payment_gateway,amount,currency,status) VALUES (?,?,'mock',?,?,'processing')",
+        [ctx.booking.id, reference, ctx.booking.total_price, ctx.booking.currency]
+    );
+}
+
+/** Tạo phiên thanh toán hoặc lấy lại giao dịch đang có từ đặt chỗ đã khóa. */
 async function create(bookingId, customerId, method = null) {
     requireMockPayments();
     const result = await Booking.withLockedBooking(bookingId, async (ctx) => {
         assertOwner(ctx, customerId);
         await bookingService.expireLocked(ctx);
-        const [existing] = await ctx.connection.query("SELECT * FROM payments WHERE booking_id=? AND status IN ('processing','success') ORDER BY (status='success') DESC,id DESC FOR UPDATE", [ctx.booking.id]);
-        if (ctx.booking.status === 'confirmed' && existing[0]?.status === 'success') return existing[0].payment_reference;
+        const [existing] = await lockActivePayments(ctx);
+        if (ctx.booking.status === 'confirmed' && existing?.status === 'success') return existing.payment_reference;
         if (ctx.booking.status !== 'pending') return { deferredError: error(409, 'Booking không còn ở trạng thái chờ thanh toán.') };
         if (validate.cents(ctx.booking.total_price) === 0n) return { deferredError: error(409, 'Booking này không cần thanh toán.') };
         if (ctx.booking.currency !== 'VND') throw error(409, 'Đơn vị tiền của booking chưa được hỗ trợ.');
-        if (existing[0]) return existing[0].payment_reference;
+        if (existing) return existing.payment_reference;
         const reference = createMockReference(method);
-        await ctx.connection.query("INSERT INTO payments (booking_id,payment_reference,payment_gateway,amount,currency,status) VALUES (?,?,'mock',?,?,'processing')", [ctx.booking.id, reference, ctx.booking.total_price, ctx.booking.currency]);
+        await insertMockAttempt(ctx, reference);
         return reference;
+    });
+    return detail(unwrap(result), { customerId });
+}
+
+/** Đổi phiên mock cùng transaction với khóa đặt chỗ, giữ nguyên tổng tiền và thời hạn giữ chỗ. */
+async function changeMethod(reference, customerId, method) {
+    requireMockPayments();
+    const { booking_id: bookingId } = await locate(reference, customerId);
+    const result = await Booking.withLockedBooking(bookingId, async (ctx) => {
+        assertOwner(ctx, customerId);
+        await bookingService.expireLocked(ctx);
+        if (ctx.booking.status !== 'pending' || !ctx.booking.hold_expires_at) {
+            return { deferredError: error(409, 'Đặt chỗ không còn ở trạng thái giữ chỗ để đổi phương thức.') };
+        }
+        if (ctx.booking.currency !== 'VND' || validate.cents(ctx.booking.total_price) === 0n) {
+            throw error(409, 'Đặt chỗ này không có khoản thanh toán VND đang chờ.');
+        }
+        const activePayments = await lockActivePayments(ctx);
+        const active = activePayments[0];
+        if (activePayments.length !== 1 || active.status !== 'processing' || active.payment_gateway !== 'mock' || active.provider_transaction_id) {
+            throw error(409, 'Giao dịch này không còn đổi được phương thức thanh toán.');
+        }
+
+        if (active.payment_reference !== reference) {
+            const [[old]] = await ctx.connection.query('SELECT * FROM payments WHERE payment_reference=? AND booking_id=? FOR UPDATE', [reference, bookingId]);
+            if (mockReplacementReference(old) === active.payment_reference && mockPaymentMethod(active) === method) {
+                return active.payment_reference;
+            }
+            throw error(409, REPLACED_MESSAGE);
+        }
+        if (mockPaymentMethod(active) === method) return reference;
+
+        const replacement = createMockReference(method);
+        await ctx.connection.query(
+            "UPDATE payments SET status='failed',provider_transaction_id=?,paid_at=NULL WHERE id=?",
+            [mockReplacementMarker(replacement), active.id]
+        );
+        await insertMockAttempt(ctx, replacement);
+        await require('../models/AuditModel').record({
+            actorId: customerId,
+            action: 'payment.method_changed',
+            entity: 'payment',
+            entityId: active.id,
+            details: { bookingId: String(bookingId), gateway: 'mock', method }
+        }, ctx.connection);
+        return replacement;
     });
     return detail(unwrap(result), { customerId });
 }
@@ -131,6 +196,7 @@ async function processWebhook(rawBody, signature) {
         const [rows] = await ctx.connection.query('SELECT * FROM payments WHERE payment_reference=? AND booking_id=? FOR UPDATE', [payload.payment_reference, ctx.booking.id]);
         const payment = rows[0];
         if (!payment) throw error(404, 'Không tìm thấy thanh toán.');
+        if (mockReplacementReference(payment)) throw error(409, REPLACED_MESSAGE);
         if (payload.gateway !== payment.payment_gateway || payload.currency !== payment.currency || payment.currency !== ctx.booking.currency ||
             validate.cents(payload.amount) !== validate.cents(payment.amount) || validate.cents(payment.amount) !== validate.cents(ctx.booking.total_price)) {
             throw error(409, 'Số tiền hoặc đơn vị thanh toán không khớp với booking.');
@@ -165,6 +231,7 @@ async function simulate(reference, customerId, outcome) {
     requireMockPayments();
     const payment = await locate(reference, customerId);
     if (payment.payment_gateway !== 'mock') throw error(409, 'Giao dịch không thuộc cổng thử nghiệm.');
+    if (mockReplacementReference(payment)) throw error(409, REPLACED_MESSAGE);
     const raw = Buffer.from(JSON.stringify({
         payment_reference: payment.payment_reference,
         // Mã ổn định cho một lần thanh toán giúp hai tab bấm mô phỏng đồng thời vẫn idempotent.
@@ -227,4 +294,4 @@ async function approveRefund(reference, reason, actorId = null) {
     return detail(reference, { operator: true });
 }
 
-module.exports = { create, detail, list, simulate, processWebhook, signWebhook, verifyWebhook, approveRefund };
+module.exports = { create, detail, changeMethod, list, simulate, processWebhook, signWebhook, verifyWebhook, approveRefund };

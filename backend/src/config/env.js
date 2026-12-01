@@ -78,6 +78,7 @@ function validateEnvironment() {
   }
   const origins = getAllowedOrigins();
   if (process.env.BACKUP_INTERVAL_HOURS && (!Number.isInteger(Number(process.env.BACKUP_INTERVAL_HOURS)) || Number(process.env.BACKUP_INTERVAL_HOURS) < 1 || Number(process.env.BACKUP_INTERVAL_HOURS) > 168)) throw new Error('BACKUP_INTERVAL_HOURS cần từ 1 đến 168 giờ.');
+  if (process.env.BACKUP_KEEP_COUNT && (!Number.isInteger(Number(process.env.BACKUP_KEEP_COUNT)) || Number(process.env.BACKUP_KEEP_COUNT) < 1 || Number(process.env.BACKUP_KEEP_COUNT) > 30)) throw new Error('BACKUP_KEEP_COUNT cần từ 1 đến 30 bản tự động.');
   if (process.env.BACKUP_ENCRYPTION_KEY && !/^[a-f0-9]{64}$/i.test(process.env.BACKUP_ENCRYPTION_KEY)) throw new Error('BACKUP_ENCRYPTION_KEY cần 64 ký tự hex.');
   if (process.env.NODE_ENV === 'production' && process.env.BACKUP_INTERVAL_HOURS && !process.env.BACKUP_ENCRYPTION_KEY) throw new Error('Backup định kỳ production cần BACKUP_ENCRYPTION_KEY.');
   if (!origins.length) throw new Error('PUBLIC_ORIGIN cần ít nhất một origin hợp lệ.');

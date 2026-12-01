@@ -47,6 +47,12 @@ function fixture(t, overrides = {}) {
                 state.payments.push({ id: String(state.payments.length + 1), booking_id: params[0], payment_reference: params[1], payment_gateway: 'mock', amount: params[2], currency: params[3], status: 'processing', provider_transaction_id: null });
                 return [{ insertId: state.payments.length }];
             }
+            if (sql.startsWith("UPDATE payments SET status='failed',provider_transaction_id=")) {
+                const payment = state.payments.find(item => item.id === params[1]);
+                assert.equal(payment.status, 'processing');
+                Object.assign(payment, { status: 'failed', provider_transaction_id: params[0], paid_at: null });
+                return [{ affectedRows: 1 }];
+            }
             if (sql.startsWith('UPDATE payments SET')) {
                 const payment = state.payments.find((item) => item.id === params[3]);
                 Object.assign(payment, { status: params[0], provider_transaction_id: params[1], paid_at: params[0] === 'success' ? ctx.now : null });
@@ -132,6 +138,56 @@ test('giữ phương thức đã chọn khi đọc lại giao dịch và khi hai
     const retry = await service.create('3', '10', 'momo');
     assert.notEqual(retry.payment_reference, original.payment_reference);
     assert.equal(retry.payment_method, 'momo');
+});
+
+test('đổi phương thức giữ nguyên thời hạn và chặn yêu cầu từ phiên cũ', async t => {
+    const state = fixture(t);
+    const first = await service.create('3', '10', 'qr');
+    const changed = await service.changeMethod(first.payment_reference, '10', 'bank');
+    assert.notEqual(changed.payment_reference, first.payment_reference);
+    assert.equal(changed.payment_method, 'bank');
+    assert.equal(changed.amount, first.amount);
+    assert.equal(changed.booking.hold_expires_at, first.booking.hold_expires_at);
+    assert.equal(state.payments.filter(payment => payment.status === 'processing').length, 1);
+    assert.equal(state.releases, 0);
+
+    const replaced = await service.detail(first.payment_reference, { customerId: '10' });
+    assert.equal(replaced.replaced, true);
+    assert.equal(Object.hasOwn(replaced, 'provider_transaction_id'), false);
+    await assert.rejects(service.simulate(first.payment_reference, '10', 'success'), { status: 409 });
+    const staleWebhook = state.event(replaced);
+    await assert.rejects(service.processWebhook(staleWebhook, service.signWebhook(staleWebhook)), { status: 409 });
+    assert.equal(state.confirms, 0);
+    assert.equal((await service.simulate(changed.payment_reference, '10', 'success')).booking.status, 'confirmed');
+    await assert.rejects(service.changeMethod(changed.payment_reference, '10', 'visa'), { status: 409 });
+});
+
+test('hai yêu cầu đổi trên cùng phiên chỉ có một hiệu lực và gửi lại cùng lựa chọn trả kết quả đã lưu', async t => {
+    const state = fixture(t);
+    const initial = await service.create('3', '10', 'qr');
+    const same = await service.changeMethod(initial.payment_reference, '10', 'qr');
+    assert.equal(same.payment_reference, initial.payment_reference);
+    const results = await Promise.allSettled([
+        service.changeMethod(initial.payment_reference, '10', 'momo'),
+        service.changeMethod(initial.payment_reference, '10', 'visa')
+    ]);
+    assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);
+    assert.equal(results.find(result => result.status === 'rejected').reason.status, 409);
+    const changed = results.find(result => result.status === 'fulfilled').value;
+    const retry = await service.changeMethod(initial.payment_reference, '10', changed.payment_method);
+    assert.equal(retry.payment_reference, changed.payment_reference);
+    assert.equal(state.inserts, 2);
+});
+
+test('chỉ chủ đặt chỗ đổi được phương thức khi còn hạn', async t => {
+    const state = fixture(t);
+    const initial = await service.create('3', '10', 'qr');
+    await assert.rejects(service.changeMethod(initial.payment_reference, '11', 'bank'), { status: 404 });
+    state.ctx.now = state.ctx.booking.hold_expires_at;
+    await assert.rejects(service.changeMethod(initial.payment_reference, '10', 'bank'), { status: 409 });
+    assert.equal(state.ctx.booking.status, 'expired');
+    assert.equal(state.releases, 1);
+    assert.equal(state.inserts, 1);
 });
 
 test('sai chủ sở hữu hoặc booking miễn phí không được tạo giao dịch', async (t) => {
@@ -362,7 +418,8 @@ test('validator chặn giá/trạng thái booking từ client và tính tiền b
 });
 
 test('HTTP giữ scope/ownership, raw webhook và Staff permissions ở đúng lớp router', async (t) => {
-    const state = fixture(t), payment = state.addPayment();
+    const state = fixture(t);
+    const payment = state.addPayment({ payment_reference: 'PAY-QR-00000000-0000-4000-a000-000000000000' });
     const User = require('../src/models/UserModel');
     const { getPortalConfig } = require('../src/config/authPortal');
     let permissions = [];
@@ -389,6 +446,17 @@ test('HTTP giữ scope/ownership, raw webhook và Staff permissions ở đúng l
     assert.equal((await fetch(`${base}/manage/payments/${payment.payment_reference}`, { headers: auth('20', 'operations') })).status, 403);
     permissions = ['payments.read'];
     assert.equal((await fetch(`${base}/manage/payments/${payment.payment_reference}`, { headers: auth('20', 'operations') })).status, 200);
+    function switchMethod(actorId, body) {
+        return fetch(`${base}/payments/${payment.payment_reference}/method`, {
+            method: 'PATCH', headers: { ...auth(actorId, 'customer'), 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+        });
+    }
+    assert.equal((await switchMethod('11', { method: 'bank' })).status, 404);
+    assert.equal((await switchMethod('10', {})).status, 400);
+    assert.equal((await switchMethod('10', { method: 'bank', amount: '1' })).status, 400);
+    const unchanged = await switchMethod('10', { method: 'qr' });
+    assert.equal(unchanged.status, 200);
+    assert.equal((await unchanged.json()).data.payment_reference, payment.payment_reference);
     const badForm = await fetch(`${base}/payments/${payment.payment_reference}/simulate`, { method: 'POST', headers: { ...auth('10', 'customer'), 'Content-Type': 'application/json' }, body: JSON.stringify({ outcome: 'success', amount: '1' }) });
     assert.equal(badForm.status, 400);
     const raw = state.event(payment);

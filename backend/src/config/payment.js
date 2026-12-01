@@ -1,6 +1,8 @@
 const { hkdfSync, randomUUID } = require('node:crypto');
 
 const MOCK_PAYMENT_METHODS = Object.freeze(['bank', 'momo', 'visa', 'qr']);
+// Dấu hai chấm nằm ngoài tập ký tự hợp lệ của mã giao dịch do webhook gửi.
+const REPLACED_PREFIX = 'mock-replaced:';
 
 /** Lưu lựa chọn vào mã tham chiếu nội bộ. Cổng đối soát vẫn là mock. */
 function createMockReference(method) {
@@ -13,6 +15,17 @@ function mockPaymentMethod(payment) {
     if (payment.payment_gateway !== 'mock') return null;
     const match = /^PAY-(BANK|MOMO|VISA|QR)-[0-9a-f-]{36}$/.exec(payment.payment_reference);
     return match ? match[1].toLowerCase() : null;
+}
+
+/** Lưu mã phiên mới trên giao dịch mô phỏng cũ để nhận biết việc đổi và lần gửi lại. */
+function mockReplacementMarker(reference) {
+    return REPLACED_PREFIX + reference;
+}
+
+function mockReplacementReference(payment) {
+    if (payment?.payment_gateway !== 'mock' || payment.status !== 'failed') return null;
+    const marker = payment.provider_transaction_id;
+    return marker?.startsWith(REPLACED_PREFIX) ? marker.slice(REPLACED_PREFIX.length) : null;
 }
 
 /**
@@ -37,4 +50,7 @@ function requireMockPayments() {
     return config;
 }
 
-module.exports = { getPaymentConfig, requireMockPayments, MOCK_PAYMENT_METHODS, createMockReference, mockPaymentMethod };
+module.exports = {
+    getPaymentConfig, requireMockPayments, MOCK_PAYMENT_METHODS,
+    createMockReference, mockPaymentMethod, mockReplacementMarker, mockReplacementReference
+};

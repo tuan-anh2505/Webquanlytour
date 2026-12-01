@@ -1,3 +1,5 @@
+import { paymentStatuses } from './booking.js';
+
 export const paymentMethods = [
   { id: 'bank', mark: 'NH', name: 'Chuyển khoản ngân hàng', description: 'Thanh toán qua tài khoản ngân hàng' },
   { id: 'momo', mark: 'MoMo', name: 'Ví MoMo', description: 'Thanh toán qua ví điện tử' },
@@ -8,4 +10,8 @@ export const paymentMethods = [
 /** Mã lạ và giao dịch cũ không tự hiển thị thành một phương thức khác. */
 export function findPaymentMethod(id) {
   return paymentMethods.find(method => method.id === id);
+}
+/** Phân biệt việc khách chủ động đổi phương thức với thanh toán thất bại. */
+export function paymentStatusLabel(payment) {
+  return payment.replaced ? 'Đã đổi phương thức' : paymentStatuses[payment.status] || payment.status;
 }

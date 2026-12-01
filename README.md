@@ -62,7 +62,7 @@ Trong Admin, tạo danh mục → tạo tour → thêm URL ảnh/lịch trình/l
 - Thanh toán **mô phỏng**, webhook HMAC có timestamp, xử lý sự kiện lặp/đến muộn và hoàn tiền thử nghiệm. Không có giao dịch ngân hàng thật; mock luôn bị tắt trong production.
 - Giao diện quản lý booking/thanh toán, sidebar xanh navy theo ảnh tham khảo; cổng đăng nhập nội bộ giữ bố cục đơn giản. Dashboard được bổ sung trong Giai đoạn 3 bên dưới.
 
-Để thử luồng khách, chọn tour và lịch, đăng nhập Customer rồi nhập thông tin hành khách. Từ chi tiết đặt chỗ, mở **Chọn phương thức thanh toán**, chọn ngân hàng, MoMo, Visa hoặc QR, sau đó mô phỏng giao dịch thành công hay thất bại. QR chứa thông báo kiểm thử để quét bằng camera. Xem trạng thái tại `/bookings`. Nhân viên vào `/admin/bookings` và `/admin/payments` bằng cổng nội bộ.
+Để thử luồng khách, chọn tour và lịch, đăng nhập Customer rồi nhập thông tin hành khách. Từ chi tiết đặt chỗ, mở **Chọn phương thức thanh toán**, chọn ngân hàng, MoMo, Visa hoặc QR, sau đó mô phỏng giao dịch thành công hay thất bại. Dùng **Đổi phương thức** khi giao dịch còn chờ và thời gian giữ chỗ còn hiệu lực. Thời hạn giữ chỗ tiếp tục tính từ lúc tạo booking. QR chứa thông báo kiểm thử để quét bằng camera. Xem trạng thái tại `/bookings`. Nhân viên vào `/admin/bookings` và `/admin/payments` bằng cổng nội bộ.
 
 Staff cần được Admin cấp `bookings.read`, `bookings.write`, `payments.read`, `payments.write` theo công việc. Quyền đọc/ghi độc lập; để dùng biểu mẫu quản trị, cấp cả quyền đọc tương ứng.
 
@@ -114,7 +114,11 @@ npm run audit:security
 
 `npm run refresh:domestic` xem trước những trường nội dung gốc có thể cập nhật. `npm run refresh:domestic -- --apply` xác minh backup rồi biên tập lại các trường vẫn khớp bản khởi tạo. Công cụ giữ phần chỉnh sửa riêng của quản trị viên. Các bài cẩm nang hỗ trợ tiêu đề mục bắt đầu bằng `##` và các đoạn cách nhau bằng dòng trống.
 
-Backup được lưu trong `backend/.artifacts/backups` và bị Git bỏ qua. Local hiện dùng backup không mã hóa; không chia sẻ file này. Để bật lịch, đặt `BACKUP_INTERVAL_HOURS=24`; production cần khóa riêng `BACKUP_ENCRYPTION_KEY` gồm 64 ký tự hex, giữ khóa ngoài thư mục backup. Chưa bật lịch tự động trên `.env` của bạn. Tool hiện giữ snapshot trong RAM, phù hợp database dự án nhỏ; dữ liệu lớn cần chuyển sang công cụ streaming.
+Backup được lưu trong `backend/.artifacts/backups` và bị Git bỏ qua. Bản tự động nén gzip, kiểm tra toàn vẹn sau khi ghi và giữ theo số lượng. Cấu hình mặc định được chọn cho máy local là **24 giờ một lần, giữ 7 bản tự động gần nhất**. Khi một bản mới đã được xác minh, hệ thống dọn các bản tự động cũ vượt giới hạn. Bản CLI và bản sao trước khi nhập dữ liệu nằm ngoài giới hạn này.
+
+Trong `backend/.env`, đặt `BACKUP_INTERVAL_HOURS=24`, `BACKUP_KEEP_COUNT=7` và cấu hình khóa riêng `BACKUP_ENCRYPTION_KEY` gồm 64 ký tự hex để mã hóa AES-256-GCM. Khởi động lại backend sau khi đổi cấu hình. Backend kiểm tra ngay khi khởi động và mỗi giờ khi đang chạy. Nếu máy tắt lúc đến hạn, lịch được kiểm tra lại lần khởi động tiếp theo. Xem lịch, bản sao và kích thước tại **Giám sát & sao lưu** (`/admin/system`). Cất khóa mã hóa tách khỏi file backup để có thể phục hồi nếu máy gặp sự cố.
+
+Dung lượng phụ thuộc kích thước bản nén, xấp xỉ kích thước một bản nhân số phiên bản được giữ. Công cụ hiện gom snapshot trong RAM. Khi database lớn hơn, chuyển sang công cụ sao lưu theo luồng để giới hạn RAM.
 
 Chỉ phục hồi vào database rỗng **khác** `DB_NAME`, do người vận hành tạo sẵn:
 

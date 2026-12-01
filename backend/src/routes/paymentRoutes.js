@@ -6,6 +6,7 @@ const { authenticate, authenticateOperations, requireRoles, requirePermission } 
 const customerRouter = express.Router();
 customerRouter.use(authenticate, requireRoles('customer'));
 customerRouter.get('/:reference', controller.detail);
+customerRouter.patch('/:reference/method', controller.changeMethod);
 customerRouter.post('/:reference/simulate', controller.simulate);
 
 // Gắn tại /api/bookings, dùng chung ID booking hiện hữu và không nhận customer_id từ client.
