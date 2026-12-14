@@ -42,6 +42,21 @@ function CheckoutForm({ booking, bookingPath, reload }) {
     && holdSeconds(booking.hold_expires_at, serverNow) > 0;
   const choosingNewMethod = method && method !== existingMethod?.id;
   const vnpaySandbox = booking.payment_mode === 'vnpay-sandbox';
+  const manualQr = booking.payment_mode === 'manual-qr';
+
+  async function openTransfer() {
+    if (submitting.current || !checkoutAllowed || booking.payment_enabled === false) return;
+    submitting.current = true;
+    setState({ saving: true });
+    try {
+      const { data } = await api.post(bookingPath + '/payments', { method: 'qr' });
+      navigate('/payments/' + encodeURIComponent(data.payment_reference));
+    } catch (error) {
+      setState({ error: error.message });
+    } finally {
+      submitting.current = false;
+    }
+  }
 
   /** VNPAY hiển thị ngân hàng, thẻ và QR theo cấu hình merchant tại cổng. */
   async function openVnpay() {
@@ -88,6 +103,12 @@ function CheckoutForm({ booking, bookingPath, reload }) {
         <p>Đặt chỗ này không còn khoản thanh toán đang chờ xử lý. <Link className="text-button" to={bookingPath}>Xem trạng thái đặt chỗ</Link></p>
       ) : booking.payment_enabled === false ? (
         <p role="status">Thanh toán trực tuyến hiện chưa khả dụng.</p>
+      ) : manualQr ? (
+        <>
+          <h2>Chuyển khoản QR</h2>
+          <p>Kiểm tra tài khoản, số tiền và nội dung trên trang tiếp theo. Đặt chỗ được xác nhận sau khi công ty đối chiếu khoản tiền đã nhận.</p>
+          <button className="button" type="button" onClick={openTransfer} disabled={state.saving}>{state.saving ? 'Đang mở…' : 'Xem mã QR chuyển khoản'}</button>
+        </>
       ) : vnpaySandbox ? (
         <>
           <h2>VNPAY Sandbox</h2>

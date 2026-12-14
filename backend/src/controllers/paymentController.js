@@ -43,4 +43,9 @@ async function refund(req, res) {
     res.json({ data: await service.approveRefund(validate.reference(req.params.reference), validate.refund(req.body || {}), req.user.id) });
 }
 
-module.exports = { create, detail, changeMethod, simulate, webhook, listManage, detailManage, refund };
+/** Xác nhận tiền sau bước kiểm tra sao kê ngoài website, theo quyền đối soát riêng. */
+async function reconcile(req, res) {
+    res.json({ data: await service.reconcileManual(validate.reference(req.params.reference), validate.reconciliation(req.body), req.user.id) });
+}
+
+module.exports = { create, detail, changeMethod, simulate, webhook, listManage, detailManage, refund, reconcile };

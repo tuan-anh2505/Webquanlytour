@@ -37,11 +37,13 @@ function PaymentRecord({ payment, manage, base, reload }) {
   const [params] = useSearchParams();
   const [state, setState] = useState({});
   const [refunding, setRefunding] = useState(false);
+  const [reconciling, setReconciling] = useState(false);
   const [result, setResult] = useState(null);
   const submitting = useRef(false);
   // Sau webhook, hiển thị bản ghi server vừa trả về. Khi làm mới trang sẽ đọc lại API.
   const current = result || payment;
   const simulated = current.payment_gateway === 'mock';
+  const manualQr = current.payment_gateway === 'manual-qr';
   const vnpaySandbox = current.payment_gateway === 'vnpay-sandbox';
   const legacyMethod = simulated && !manage ? params.get('method') : null;
   const method = findPaymentMethod(current.payment_method || legacyMethod);
@@ -54,6 +56,29 @@ function PaymentRecord({ payment, manage, base, reload }) {
   const canRefund = manage && can('payments.write') && current.mode === 'mock' && simulated
     && current.status === 'success'
     && current.refunds?.some(refund => refund.status === 'requested');
+  const canReconcile = manage && can('payments.reconcile') && manualQr && current.status === 'processing';
+
+  async function reconcile(event) {
+    event.preventDefault();
+    if (!canReconcile || submitting.current) return;
+    submitting.current = true;
+    const fields = new FormData(event.currentTarget);
+    setState({ saving: true });
+    try {
+      const { data } = await api.post(base + '/reconcile', {
+        bank_transaction_id: fields.get('bank_transaction_id'),
+        amount: fields.get('amount').trim(),
+        verified: fields.get('verified') === 'on'
+      });
+      setResult(data);
+      setReconciling(false);
+      setState({ success: 'Đã ghi nhận khoản tiền thực nhận.' });
+    } catch (error) {
+      setState({ error: error.message });
+    } finally {
+      submitting.current = false;
+    }
+  }
 
   /** Server xác minh và ghi nhận kết quả trước khi hiển thị trạng thái mới. */
   async function simulate(outcome) {
@@ -95,20 +120,21 @@ function PaymentRecord({ payment, manage, base, reload }) {
     <Feedback {...state} />
     <section className="panel">
       {(simulated || vnpaySandbox) && <p className="checkout-mode">Môi trường kiểm thử · Không thu tiền</p>}
-      <h2>{method?.name || paymentGatewayLabel(current.payment_gateway) || 'Thông tin thanh toán'}</h2>
+      <h2>{manualQr ? 'Chuyển khoản QR' : method?.name || paymentGatewayLabel(current.payment_gateway) || 'Thông tin thanh toán'}</h2>
       <div className="payment-amount">{money(current.amount)}</div>
       <dl className="profile-details">
         <div><dt>Mã giao dịch</dt><dd className="payment-reference">{current.payment_reference}</dd></div>
         <div><dt>Giao dịch</dt><dd><span className={current.replaced ? 'badge' : 'badge ' + current.status}>{paymentStatusLabel(current)}</span></dd></div>
         <div><dt>Mã đặt chỗ</dt><dd><Link className="text-button" to={bookingPath}>{booking?.booking_code || current.booking_id}</Link></dd></div>
         <div><dt>Đặt chỗ</dt><dd>{bookingStatuses[booking?.status] || 'Đang cập nhật'}</dd></div>
+        {manage && current.bank_transaction_id && <div><dt>Mã trên sao kê</dt><dd>{current.bank_transaction_id}</dd></div>}
         {current.paid_at && <div><dt>Thời điểm ghi nhận</dt><dd>{dateTime(current.paid_at, true)}</dd></div>}
       </dl>
 
       {current.status === 'success' && booking?.status === 'confirmed' &&
         <div className="notice success">Đã ghi nhận thanh toán và xác nhận đặt chỗ.</div>}
       {current.status === 'success' && ['cancelled', 'expired'].includes(booking?.status) &&
-        <div className="notice info">Thanh toán được ghi nhận sau khi thời hạn giữ chỗ kết thúc. Vui lòng theo dõi yêu cầu hoàn tiền.</div>}
+        <div className="notice info">Đã ghi nhận thanh toán cho đơn không còn giữ chỗ. Vui lòng theo dõi yêu cầu hoàn tiền.</div>}
       {current.replaced && <div className="notice info">
         Phương thức thanh toán đã được đổi.
         {!manage && booking?.status === 'pending' && holdOpen && current.mode === 'mock' &&
@@ -126,6 +152,9 @@ function PaymentRecord({ payment, manage, base, reload }) {
       </div>}
       {pending && current.mode !== 'mock' && <p className="notice info">Thanh toán trực tuyến hiện chưa khả dụng.</p>}
       {pending && !holdOpen && <p className="notice info">Thời gian giữ chỗ đã kết thúc. <Link className="text-button" to={bookingPath}>Kiểm tra đặt chỗ</Link></p>}
+      {!manage && manualQr && current.transfer && holdOpen && booking?.status === 'pending' &&
+        <TransferInstructions transfer={current.transfer} amount={current.amount} reload={reload} />}
+      {!manage && manualQr && current.status === 'processing' && (!current.transfer || !holdOpen) && <p className="notice info">Đơn đã dừng nhận chuyển khoản. Nếu đã chuyển, liên hệ công ty với mã giao dịch ngân hàng để được đối chiếu.</p>}
 
       {canMockPay && !method && <Link className="button" to={bookingPath + '/checkout'}>Chọn phương thức thanh toán</Link>}
       {canMockPay && method && <section className="payment-confirm">
@@ -143,6 +172,18 @@ function PaymentRecord({ payment, manage, base, reload }) {
       </section>}
 
       {canRefund && !refunding && <button className="button secondary" disabled={state.saving} onClick={() => setRefunding(true)}>Xử lý hoàn tiền</button>}
+      {canReconcile && !reconciling && <button className="button" type="button" onClick={() => setReconciling(true)}>Đối chiếu chuyển khoản</button>}
+      {canReconcile && reconciling && <form className="editor-form" onSubmit={reconcile}>
+        <h3>Ghi nhận khoản chuyển QR</h3>
+        <p>Đối chiếu tài khoản nhận, số tiền và nội dung <strong>{current.payment_reference}</strong> trên sao kê trước khi ghi nhận.</p>
+        <FormField label="Mã giao dịch ngân hàng" name="bank_transaction_id" maxLength={150} required />
+        <FormField label="Số tiền thực nhận (VND)" name="amount" inputMode="numeric" pattern="[0-9]+" maxLength={10} required />
+        <label className="checkbox"><input name="verified" type="checkbox" required /><span>Tôi đã kiểm tra khoản tiền thực nhận trên sao kê.</span></label>
+        <div className="button-row">
+          <button className="button" disabled={state.saving}>Xác nhận đã nhận tiền</button>
+          <button className="text-button" type="button" onClick={() => setReconciling(false)}>Đóng</button>
+        </div>
+      </form>}
       {refunding && canRefund && <form className="editor-form" onSubmit={refund}>
         <h3>Xác nhận hoàn tiền kiểm thử</h3>
         <FormField label="Ghi chú hoàn tiền" name="reason" as="textarea" rows={3} maxLength={500} required />
@@ -162,4 +203,31 @@ function PaymentRecord({ payment, manage, base, reload }) {
       </div>)}
     </section>}
   </>;
+}
+
+/** Hiển thị thông tin cần đối chiếu lại trên ứng dụng ngân hàng trước khi chuyển. */
+function TransferInstructions({ transfer, amount, reload }) {
+  const [copyStatus, setCopyStatus] = useState('');
+  async function copy(value, label) {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopyStatus('Đã sao chép ' + label + '.');
+    } catch {
+      setCopyStatus('Hãy chọn và sao chép ' + label + ' từ trang này.');
+    }
+  }
+  return <section className="payment-confirm" aria-label="Thông tin chuyển khoản">
+    <h3>Quét QR bằng ứng dụng ngân hàng</h3>
+    <figure className="payment-qr"><img src={transfer.image_url} width="220" height="220" alt="QR nhận chuyển khoản của đơn vị vận hành" /></figure>
+    <dl className="profile-details">
+      <div><dt>Ngân hàng</dt><dd>{transfer.bank_name}</dd></div>
+      <div><dt>Chủ tài khoản</dt><dd>{transfer.account_name}</dd></div>
+      <div><dt>Số tài khoản</dt><dd>{transfer.account_number} <button className="text-button" type="button" onClick={() => copy(transfer.account_number, 'số tài khoản')}>Sao chép</button></dd></div>
+      <div><dt>Số tiền</dt><dd>{money(amount)} <button className="text-button" type="button" onClick={() => copy(String(amount).split('.')[0], 'số tiền')}>Sao chép</button></dd></div>
+      <div><dt>Nội dung chuyển khoản</dt><dd>{transfer.memo} <button className="text-button" type="button" onClick={() => copy(transfer.memo, 'nội dung chuyển khoản')}>Sao chép</button></dd></div>
+    </dl>
+    <p>Kiểm tra người nhận, nhập đúng số tiền và nội dung. Nếu đã chuyển, chờ công ty đối chiếu rồi mới làm mới trạng thái. Mỗi đơn chỉ chuyển một lần.</p>
+    {copyStatus && <p role="status">{copyStatus}</p>}
+    <button className="button secondary" type="button" onClick={reload}>Kiểm tra trạng thái</button>
+  </section>;
 }

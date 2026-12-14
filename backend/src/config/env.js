@@ -1,6 +1,6 @@
 const path = require('node:path');
 const { getInternalAuthPath, buildInternalAllowList } = require('./internalAccess');
-const { VNPAY_SANDBOX_MODE, TEST_PAYMENT_GATEWAYS, vnpaySandboxConfig } = require('./payment');
+const { VNPAY_SANDBOX_MODE, MANUAL_QR_MODE, PAYMENT_MODES, vnpaySandboxConfig, manualQrConfig } = require('./payment');
 require('dotenv').config({ path: path.resolve(__dirname, '../../.env'), quiet: true });
 
 /** Kiểm tra cấu hình trước khi mở cổng; chỉ báo tên biến thiếu, không ghi bí mật ra log. */
@@ -44,9 +44,10 @@ function validateEnvironment() {
   if (process.env.BOOKING_EXPIRY_ENABLED && !['true', 'false'].includes(process.env.BOOKING_EXPIRY_ENABLED)) {
     throw new Error('BOOKING_EXPIRY_ENABLED chỉ nhận true hoặc false.');
   }
-  if (process.env.PAYMENT_MODE && ![...TEST_PAYMENT_GATEWAYS, 'disabled'].includes(process.env.PAYMENT_MODE)) {
-    throw new Error('PAYMENT_MODE hiện chỉ hỗ trợ mock, vnpay-sandbox hoặc disabled.');
+  if (process.env.PAYMENT_MODE && !PAYMENT_MODES.includes(process.env.PAYMENT_MODE)) {
+    throw new Error('PAYMENT_MODE không hợp lệ.');
   }
+  if (process.env.PAYMENT_MODE === MANUAL_QR_MODE) manualQrConfig();
   if (process.env.PAYMENT_MODE === VNPAY_SANDBOX_MODE) {
     if (process.env.NODE_ENV === 'production') throw new Error('PAYMENT_MODE=vnpay-sandbox chỉ dành cho môi trường thử nghiệm.');
     vnpaySandboxConfig();

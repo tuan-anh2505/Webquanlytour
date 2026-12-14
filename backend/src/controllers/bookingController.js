@@ -20,7 +20,7 @@ module.exports = {
     res.json({ data: {
       ...booking,
       payment_mode: payment.mode,
-      payment_enabled: payment.mode === 'vnpay-sandbox' ? payment.enabled : payment.enabled && Boolean(payment.webhookSecret)
+      payment_enabled: payment.enabled && (payment.mode !== 'mock' || Boolean(payment.webhookSecret))
     } });
   },
   /** Hủy đơn chính chủ trước giờ khởi hành, hoàn chỗ và yêu cầu hoàn tiền nếu cần. */

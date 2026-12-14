@@ -26,7 +26,7 @@ function fixture(t, overrides = {}) {
     };
     const state = { ctx, payments: [], refunds: [], confirms: 0, releases: 0, commits: 0, refundRequests: 0, inserts: 0 };
     function joined(payment) {
-        return { ...payment, customer_id: ctx.booking.customer_id, booking_code: ctx.booking.booking_code, booking_status: ctx.booking.status, hold_expires_at: ctx.booking.hold_expires_at, booking_total: ctx.booking.total_price, booking_currency: ctx.booking.currency };
+        return { ...payment, customer_id: ctx.booking.customer_id, booking_code: ctx.booking.booking_code, booking_status: ctx.booking.status, hold_expires_at: ctx.booking.hold_expires_at, booking_total: ctx.booking.total_price, booking_currency: ctx.booking.currency, server_now: ctx.now };
     }
     t.mock.method(pool, 'query', async (sql, params) => {
         if (sql.includes('FROM payments p JOIN bookings b') && sql.includes('p.payment_reference=?')) {
@@ -130,6 +130,84 @@ function signedVnpay(reference, overrides = {}) {
     const canonical = Object.keys(params).sort().map(key => `${key}=${encodeURIComponent(params[key]).replaceAll('%20', '+')}`).join('&');
     return { ...params, vnp_SecureHash: createHmac('sha512', SANDBOX_SECRET).update(canonical).digest('hex') };
 }
+
+function manualQrFixture(t) {
+    const settings = { PAYMENT_MODE: 'manual-qr', QR_IMAGE_URL: '/images/checkout/qr-chuyen-khoan.png',
+        QR_BANK_NAME: 'Ngân hàng kiểm thử', QR_ACCOUNT_NAME: 'Đơn vị kiểm thử', QR_ACCOUNT_NUMBER: '0012345678' };
+    const previous = Object.fromEntries(Object.keys(settings).map(key => [key, process.env[key]]));
+    Object.assign(process.env, settings);
+    t.after(() => {
+        for (const [key, value] of Object.entries(previous)) {
+            if (value === undefined) delete process.env[key]; else process.env[key] = value;
+        }
+    });
+    return fixture(t, { total_price: '2690000.00' });
+}
+
+test('QR riêng chỉ hiện cho chủ đơn còn giữ chỗ, giữ đúng giá và dùng lại mã chuyển khoản', async t => {
+    const state = manualQrFixture(t);
+    await assert.rejects(service.create('3', '19', 'qr'), { status: 404 });
+    const first = await service.create('3', '10', 'qr');
+    const second = await service.create('3', '10', 'qr');
+    assert.deepEqual(first, second);
+    assert.equal(state.inserts, 1);
+    assert.match(first.payment_reference, /^QR[A-F0-9]{32}$/);
+    assert.equal(first.transfer.memo, first.payment_reference);
+    assert.equal(first.amount, '2690000.00');
+    assert.equal((await service.detail(first.payment_reference, { operator: true })).transfer, undefined);
+    await assert.rejects(service.simulate(first.payment_reference, '10', 'success'), { status: 503 });
+    state.ctx.now = state.ctx.booking.hold_expires_at;
+    assert.equal((await service.detail(first.payment_reference, { customerId: '10' })).transfer, undefined);
+});
+
+test('đối soát QR kiểm tra số tiền và ghi nhận đúng một lần', async t => {
+    const state = manualQrFixture(t);
+    const row = state.addPayment({ payment_gateway: 'manual-qr' });
+    const evidence = validate.reconciliation({ bank_transaction_id: 'Bank-2027/01', amount: '2690000', verified: true });
+    assert.throws(() => validate.reconciliation({ bank_transaction_id: 'ABC', amount: '2690000', verified: false }), { status: 400 });
+    await assert.rejects(service.reconcileManual(row.payment_reference, { ...evidence, amount: '100' }, '11'), { status: 409 });
+    const result = await service.reconcileManual(row.payment_reference, evidence, '11');
+    assert.equal(result.bank_transaction_id, 'BANK-2027/01');
+    assert.equal(result.booking.status, 'confirmed');
+    await service.reconcileManual(row.payment_reference, evidence, '11');
+    assert.equal(state.confirms, 1);
+    const second = state.addPayment({ payment_gateway: 'manual-qr' });
+    await assert.rejects(service.reconcileManual(second.payment_reference, evidence, '11'), { status: 409 });
+});
+
+test('khoản QR phát hiện sau hạn tạo yêu cầu hoàn, giữ trạng thái hết hạn', async t => {
+    const state = manualQrFixture(t);
+    const row = state.addPayment({ payment_gateway: 'manual-qr' });
+    state.ctx.now = state.ctx.booking.hold_expires_at;
+    const result = await service.reconcileManual(row.payment_reference, { provider_transaction_id: 'BANK-LATE', amount: '2690000' }, '11');
+    assert.equal(result.booking.status, 'expired');
+    assert.equal(result.refunds[0].status, 'requested');
+    assert.equal(state.confirms, 0);
+});
+
+test('API đối soát QR yêu cầu phiên vận hành và riêng quyền ghi nhận', async t => {
+    const state = manualQrFixture(t);
+    const payment = state.addPayment({ payment_gateway: 'manual-qr' });
+    const User = require('../src/models/UserModel');
+    const { getPortalConfig } = require('../src/config/authPortal');
+    t.mock.method(User, 'findById', async id => ({ id, status: 'active', role: id === '10' ? 'customer' : 'staff' }));
+    t.mock.method(User, 'permissionsFor', async id => id === '12' ? ['payments.read', 'payments.reconcile'] : ['payments.read']);
+    t.mock.method(require('../src/models/AuditModel'), 'record', async () => {});
+    const server = require('../src/app').listen(0, '127.0.0.1');
+    await new Promise(resolve => server.once('listening', resolve));
+    t.after(() => new Promise(resolve => server.close(resolve)));
+    const url = `http://127.0.0.1:${server.address().port}/api/manage/payments/${payment.payment_reference}/reconcile`;
+    function submit(id, portal) {
+        const config = getPortalConfig(portal);
+        const token = jwt.sign({ portal }, config.secret, { subject: id, issuer: config.issuer, audience: config.audience, expiresIn: '1h' });
+        return fetch(url, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ bank_transaction_id: 'BANK-HTTP', amount: '2690000', verified: true }) });
+    }
+    assert.equal((await submit('10', 'customer')).status, 401);
+    assert.equal((await submit('11', 'operations')).status, 403);
+    assert.equal((await submit('12', 'operations')).status, 200);
+    assert.equal(state.confirms, 1);
+});
 
 test('Sandbox khóa số tiền và hạn giữ chỗ, ký URL VNPAY và tái sử dụng cùng lần thanh toán', async t => {
     const state = vnpayFixture(t);

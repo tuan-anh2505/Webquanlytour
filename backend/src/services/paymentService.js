@@ -5,7 +5,7 @@ const bookingService = require('./bookingService');
 const validate = require('../validators/paymentValidator');
 const {
     getPaymentConfig, requireMockPayments, createMockReference, mockPaymentMethod,
-    mockReplacementMarker, mockReplacementReference, requireVnpaySandbox, VNPAY_SANDBOX_MODE
+    mockReplacementMarker, mockReplacementReference, requireVnpaySandbox, VNPAY_SANDBOX_MODE, MANUAL_QR_MODE, manualQrConfig
 } = require('../config/payment');
 const vnpay = require('./vnpaySandbox');
 const { isSampleBooking } = require('../config/sampleData');
@@ -40,13 +40,18 @@ async function locate(reference, customerId = null) {
     return rows[0];
 }
 
-/** Chỉ xuất các trường cần cho hóa đơn thử nghiệm; không trả provider_transaction_id. */
-function publicPayment(payment, refunds = []) {
+/** Thông tin nhận tiền chỉ hiện trong chi tiết đơn chính chủ còn giữ chỗ. */
+function publicPayment(payment, refunds = [], { customerId = null, operator = false } = {}) {
     const config = getPaymentConfig();
+    const manual = payment.payment_gateway === MANUAL_QR_MODE;
+    const transferable = manual && customerId != null && config.mode === MANUAL_QR_MODE && payment.status === 'processing'
+        && payment.booking_status === 'pending' && payment.hold_expires_at > payment.server_now;
     return {
         id: payment.id, booking_id: payment.booking_id,
         payment_reference: payment.payment_reference, payment_gateway: payment.payment_gateway,
-        payment_method: mockPaymentMethod(payment), server_now: payment.server_now,
+        payment_method: manual ? 'qr' : mockPaymentMethod(payment), server_now: payment.server_now,
+        ...(transferable ? { transfer: { ...manualQrConfig(), memo: payment.payment_reference } } : {}),
+        ...(manual && operator ? { bank_transaction_id: payment.provider_transaction_id } : {}),
         replaced: Boolean(mockReplacementReference(payment)),
         amount: payment.amount, currency: payment.currency, status: payment.status,
         paid_at: payment.paid_at || null, created_at: payment.created_at,
@@ -63,7 +68,7 @@ async function detail(reference, { customerId = null, operator = false } = {}) {
     if (!operator && customerId == null) throw error(403, 'Không có quyền đọc thanh toán.');
     const payment = await locate(reference, operator ? null : customerId);
     const [refunds] = await pool.query('SELECT id,payment_id,amount,reason,status,created_at,processed_at FROM refunds WHERE payment_id=? ORDER BY id DESC', [payment.id]);
-    return publicPayment(payment, refunds);
+    return publicPayment(payment, refunds, { customerId, operator });
 }
 
 /**
@@ -102,18 +107,32 @@ async function insertMockAttempt(ctx, reference) {
 
 /** Tạo phiên thanh toán hoặc lấy lại giao dịch đang có từ đặt chỗ đã khóa. */
 async function create(bookingId, customerId, method = null) {
-    requireMockPayments();
+    const manual = getPaymentConfig().mode === MANUAL_QR_MODE;
+    if (manual) {
+        manualQrConfig();
+        if (method && method !== 'qr') throw error(400, 'Vui lòng chọn chuyển khoản QR.');
+    } else requireMockPayments();
     const result = await Booking.withLockedBooking(bookingId, async (ctx) => {
         assertOwner(ctx, customerId);
         await bookingService.expireLocked(ctx);
         const [existing] = await lockActivePayments(ctx);
         if (ctx.booking.status === 'confirmed' && existing?.status === 'success') return existing.payment_reference;
         if (ctx.booking.status !== 'pending') return { deferredError: error(409, 'Booking không còn ở trạng thái chờ thanh toán.') };
-        if (validate.cents(ctx.booking.total_price) === 0n) return { deferredError: error(409, 'Booking này không cần thanh toán.') };
+        const amount = validate.cents(ctx.booking.total_price);
+        if (amount === 0n) return { deferredError: error(409, 'Booking này không cần thanh toán.') };
         if (ctx.booking.currency !== 'VND') throw error(409, 'Đơn vị tiền của booking chưa được hỗ trợ.');
+        if (manual && amount % 100n !== 0n) throw error(409, 'Số tiền chuyển khoản cần nguyên đồng Việt Nam.');
+        if (existing?.payment_gateway && existing.payment_gateway !== (manual ? MANUAL_QR_MODE : 'mock')) {
+            throw error(409, 'Đơn đã có giao dịch đang chờ ở phương thức khác. Hãy mở chi tiết đơn để kiểm tra.');
+        }
         if (existing) return existing.payment_reference;
-        const reference = createMockReference(method);
-        await insertMockAttempt(ctx, reference);
+        const reference = manual ? `QR${randomUUID().replaceAll('-', '').toUpperCase()}` : createMockReference(method);
+        if (manual) {
+            await ctx.connection.query(
+                "INSERT INTO payments (booking_id,payment_reference,payment_gateway,amount,currency,status) VALUES (?,?,?,?,?,'processing')",
+                [ctx.booking.id, reference, MANUAL_QR_MODE, ctx.booking.total_price, ctx.booking.currency]
+            );
+        } else await insertMockAttempt(ctx, reference);
         return reference;
     });
     return detail(unwrap(result), { customerId });
@@ -244,8 +263,8 @@ function assertPaymentMatches(payload, payment, currency, total) {
     }
 }
 
-/** Chỉ nhận callback đã xác minh từ adapter nội bộ; mọi cập nhật dùng chung transaction. */
-async function settleVerifiedPayment(payload) {
+/** Dùng chung transaction cho callback hợp lệ hoặc khoản chuyển đã đối chiếu sao kê. */
+async function settleVerifiedPayment(payload, actorId = null) {
     const located = await locate(payload.payment_reference);
     return Booking.withLockedBooking(located.booking_id, async (ctx) => {
         const [rows] = await ctx.connection.query('SELECT * FROM payments WHERE payment_reference=? AND booking_id=? FOR UPDATE', [payload.payment_reference, ctx.booking.id]);
@@ -262,13 +281,14 @@ async function settleVerifiedPayment(payload) {
         await bookingService.expireLocked(ctx);
         await ctx.connection.query('UPDATE payments SET status=?,provider_transaction_id=?,paid_at=CASE WHEN ?=\'success\' THEN CURRENT_TIMESTAMP ELSE NULL END WHERE id=?', [payload.status, payload.provider_transaction_id, payload.status, payment.id]);
         payment.status = payload.status;
-        await require('../models/AuditModel').record({ action: 'payment.' + payload.status, entity: 'payment', entityId: payment.id, details: { bookingId: String(ctx.booking.id), amount: String(payment.amount), currency: payment.currency, gateway: payment.payment_gateway, source: 'verified-webhook' } }, ctx.connection);
+        const manual = payload.gateway === MANUAL_QR_MODE;
+        await require('../models/AuditModel').record({ actorId, action: 'payment.' + payload.status, entity: 'payment', entityId: payment.id, details: { bookingId: String(ctx.booking.id), amount: String(payment.amount), currency: payment.currency, gateway: payment.payment_gateway, source: manual ? 'bank-reconciliation' : 'verified-webhook' } }, ctx.connection);
         payment.provider_transaction_id = payload.provider_transaction_id;
         if (payload.status === 'success') {
             const otherPaid = await otherCoveringPayments(ctx, payment.id);
             if (ctx.booking.status === 'pending' && !otherPaid.length) {
-                const note = payload.gateway === VNPAY_SANDBOX_MODE ? 'Kết quả VNPAY Sandbox đã được xác minh qua IPN.' : 'Webhook thanh toán thử nghiệm đã được xác minh.';
-                await bookingService.confirmLocked(ctx, { actorId: null, note });
+                const note = manual ? 'Đã đối chiếu khoản chuyển QR với sao kê ngân hàng.' : payload.gateway === VNPAY_SANDBOX_MODE ? 'Kết quả VNPAY Sandbox đã được xác minh qua IPN.' : 'Webhook thanh toán thử nghiệm đã được xác minh.';
+                await bookingService.confirmLocked(ctx, { actorId, note });
             } else if (['confirmed', 'completed'].includes(ctx.booking.status) && !otherPaid.length) {
                 // Dữ liệu cũ có thể đã xác nhận thủ công trước khi thanh toán; khoản đầu tiên vẫn hợp lệ.
                 // Giữ nguyên trạng thái, không tạo hoàn tiền cho khoản đang bảo đảm booking này.
@@ -279,6 +299,17 @@ async function settleVerifiedPayment(payload) {
         }
         return { accepted: true, replayed: false, payment_reference: payment.payment_reference };
     });
+}
+
+/** Đối soát vẫn xử lý được giao dịch cũ khi tạm tắt phương thức nhận QR. */
+async function reconcileManual(reference, evidence, actorId) {
+    try {
+        await settleVerifiedPayment({ ...evidence, payment_reference: reference, gateway: MANUAL_QR_MODE, currency: 'VND', status: 'success' }, actorId);
+    } catch (cause) {
+        if (cause.code === 'ER_DUP_ENTRY') throw error(409, 'Mã giao dịch ngân hàng đã được dùng.');
+        throw cause;
+    }
+    return detail(reference, { operator: true });
 }
 
 /** Khách chỉ chọn kết quả thử nghiệm; server tự lấy tiền/mã đơn và gọi cùng pipeline webhook. */
@@ -349,5 +380,5 @@ async function approveRefund(reference, reason, actorId = null) {
     return detail(reference, { operator: true });
 }
 
-module.exports = { create, detail, changeMethod, list, simulate, processWebhook, signWebhook, verifyWebhook, approveRefund,
+module.exports = { create, detail, changeMethod, list, simulate, processWebhook, signWebhook, verifyWebhook, approveRefund, reconcileManual,
     createVnpayCheckout, processVnpayIpn, vnpayReturnPath };

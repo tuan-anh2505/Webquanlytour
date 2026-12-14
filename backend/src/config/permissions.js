@@ -15,6 +15,7 @@ const PERMISSIONS = Object.freeze([
   { key: 'bookings.write', label: 'Xác nhận và hủy booking' },
   { key: 'payments.read', label: 'Xem thanh toán và yêu cầu hoàn tiền' },
   { key: 'payments.write', label: 'Xử lý hoàn tiền thử nghiệm' },
+  { key: 'payments.reconcile', label: 'Đối chiếu và ghi nhận chuyển khoản QR đã nhận' },
   { key: 'dashboard.read', label: 'Xem dashboard theo quyền đọc các module' },
   { key: 'guides.read', label: 'Xem hồ sơ hướng dẫn viên' },
   { key: 'guides.write', label: 'Tạo và sửa hướng dẫn viên' },

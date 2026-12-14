@@ -67,6 +67,18 @@ function refund(body) {
     return body.reason == null ? null : base.text(body.reason, 'reason', { max: 500, required: false });
 }
 
+/** Người đối soát khai báo giao dịch thực đã kiểm tra trên sao kê. */
+function reconciliation(body) {
+    base.objectBody(body);
+    base.allowFields(body, ['bank_transaction_id', 'amount', 'verified']);
+    const bankTransactionId = base.text(body.bank_transaction_id, 'bank_transaction_id', { max: 150 }).toUpperCase();
+    if (!/^[A-Z0-9._/-]{3,150}$/.test(bankTransactionId)) throw base.validationError('Nhập mã giao dịch trên sao kê ngân hàng.');
+    if (typeof body.amount !== 'string' || cents(body.amount) <= 0n || body.verified !== true) {
+        throw base.validationError('Nhập số tiền thực nhận và xác nhận đã đối chiếu sao kê.');
+    }
+    return { provider_transaction_id: bankTransactionId, amount: body.amount };
+}
+
 /** Kiểm tra phân trang và bộ lọc danh sách giao dịch của người vận hành. */
 function listQuery(query) {
     const page = Number(query.page ?? 1), limit = Number(query.limit ?? 20);
@@ -79,4 +91,4 @@ function listQuery(query) {
     return { page, limit, status, q };
 }
 
-module.exports = { create, changeMethod, reference, cents, webhook, simulation, refund, listQuery };
+module.exports = { create, changeMethod, reference, cents, webhook, simulation, refund, reconciliation, listQuery };

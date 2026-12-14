@@ -18,6 +18,7 @@ export function paymentStatusLabel(payment) {
 
 export function paymentGatewayLabel(gateway) {
   if (gateway === 'mock') return 'Mô phỏng';
+  if (gateway === 'manual-qr') return 'Chuyển khoản QR';
   if (gateway === 'vnpay-sandbox') return 'VNPAY Sandbox';
   return gateway;
 }

@@ -23,5 +23,6 @@ manageRouter.use(authenticateOperations, requireRoles('admin', 'staff'));
 manageRouter.get('/', requirePermission('payments.read'), controller.listManage);
 manageRouter.get('/:reference', requirePermission('payments.read'), controller.detailManage);
 manageRouter.post('/:reference/refund', requirePermission('payments.write'), controller.refund);
+manageRouter.post('/:reference/reconcile', requirePermission('payments.read'), requirePermission('payments.reconcile'), controller.reconcile);
 
 module.exports = { customerRouter, bookingPaymentRouter, webhookRouter, manageRouter };

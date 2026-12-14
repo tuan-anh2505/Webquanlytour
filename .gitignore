@@ -149,5 +149,8 @@ vite.config.ts.timestamp-*
 # Local browser QA screenshots and disposable browser profiles
 .artifacts/
 
+# QR nhận tiền của từng đơn vị vận hành
+/frontend/public/images/checkout/qr-chuyen-khoan.*
+
 # Turbo Repo
 .turbo
