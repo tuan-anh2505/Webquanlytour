@@ -7,8 +7,14 @@ export function safeReturnTo(value, fallback = '/account') {
 }
 
 /** Giữ tour và lịch khởi hành đã chọn trong URL để tiếp tục sau xác thực. */
-export function bookingPath(tourId, scheduleId) {
-  return '/booking/start?' + new URLSearchParams({ tour: String(tourId), schedule: String(scheduleId) });
+export function bookingPath(tourId, scheduleId, counts) {
+  const params = new URLSearchParams({ tour: String(tourId), schedule: String(scheduleId) });
+  if (counts) {
+    for (const key of ['adults', 'children', 'infants']) {
+      if (Number.isSafeInteger(counts[key]) && counts[key] > 0) params.set(key, String(counts[key]));
+    }
+  }
+  return '/booking/start?' + params;
 }
 
 /** Sau đăng nhập vận hành chỉ quay lại khu vực quản trị, không chuyển sang phiên Customer. */

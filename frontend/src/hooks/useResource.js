@@ -8,10 +8,10 @@ export function useResource(path) {
   useEffect(() => {
     if (!path) { setState({ data: null, meta: null, loading: false, error: '' }); return; }
     const controller = new AbortController();
-    setState(previous => ({ ...previous, loading: true, error: '' }));
+    setState(previous => ({ ...previous, loading: true, error: '', errorStatus: null }));
     api.get(path, { signal: controller.signal })
       .then(result => { if (!controller.signal.aborted) setState({ data: result.data, meta: result.meta, summary: result.summary, unread: result.unread, loading: false, error: '' }); })
-      .catch(error => { if (!controller.signal.aborted) setState({ data: null, meta: null, loading: false, error: error.message || 'Không thể kết nối máy chủ.' }); });
+      .catch(error => { if (!controller.signal.aborted) setState({ data: null, meta: null, loading: false, error: error.message || 'Không thể kết nối máy chủ.', errorStatus: error.status }); });
     return () => controller.abort();
   }, [path, version]);
   return { ...state, reload: () => setVersion(value => value + 1) };

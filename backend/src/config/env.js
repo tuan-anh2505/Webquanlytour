@@ -1,5 +1,6 @@
 const path = require('node:path');
 const { getInternalAuthPath, buildInternalAllowList } = require('./internalAccess');
+const { VNPAY_SANDBOX_MODE, TEST_PAYMENT_GATEWAYS, vnpaySandboxConfig } = require('./payment');
 require('dotenv').config({ path: path.resolve(__dirname, '../../.env'), quiet: true });
 
 /** Kiểm tra cấu hình trước khi mở cổng; chỉ báo tên biến thiếu, không ghi bí mật ra log. */
@@ -27,7 +28,7 @@ function validateEnvironment() {
   }
   const internalPath = getInternalAuthPath();
   if (!/^\/api\/[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/.test(internalPath) ||
-      /^\/api\/(auth|manage|tours|categories|company|bookings|payments|health|home|articles|search|wishlist|reviews|notifications|site-config)(\/|$)/.test(internalPath)) {
+      /^\/api\/(auth|manage|tours|categories|company|bookings|payments|health|home|articles|search|wishlist|reviews|notifications|consultations|site-config)(\/|$)/.test(internalPath)) {
     throw new Error('INTERNAL_AUTH_PATH cần là đường dẫn /api/... riêng, không trùng namespace hiện có.');
   }
   buildInternalAllowList();
@@ -43,8 +44,12 @@ function validateEnvironment() {
   if (process.env.BOOKING_EXPIRY_ENABLED && !['true', 'false'].includes(process.env.BOOKING_EXPIRY_ENABLED)) {
     throw new Error('BOOKING_EXPIRY_ENABLED chỉ nhận true hoặc false.');
   }
-  if (process.env.PAYMENT_MODE && !['mock', 'disabled'].includes(process.env.PAYMENT_MODE)) {
-    throw new Error('PAYMENT_MODE hiện chỉ hỗ trợ mock hoặc disabled.');
+  if (process.env.PAYMENT_MODE && ![...TEST_PAYMENT_GATEWAYS, 'disabled'].includes(process.env.PAYMENT_MODE)) {
+    throw new Error('PAYMENT_MODE hiện chỉ hỗ trợ mock, vnpay-sandbox hoặc disabled.');
+  }
+  if (process.env.PAYMENT_MODE === VNPAY_SANDBOX_MODE) {
+    if (process.env.NODE_ENV === 'production') throw new Error('PAYMENT_MODE=vnpay-sandbox chỉ dành cho môi trường thử nghiệm.');
+    vnpaySandboxConfig();
   }
   if (process.env.PAYMENT_WEBHOOK_SECRET && Buffer.byteLength(process.env.PAYMENT_WEBHOOK_SECRET, 'utf8') < 32) {
     throw new Error('PAYMENT_WEBHOOK_SECRET cần ít nhất 32 byte.');

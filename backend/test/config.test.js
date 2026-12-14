@@ -76,6 +76,22 @@ test('cấu hình giữ chỗ và thanh toán sai bị chặn trước khởi đ
   assert.throws(validateEnvironment, /PAYMENT_WEBHOOK_SECRET/);
 });
 
+test('VNPAY Sandbox yêu cầu mã tích hợp, khóa riêng và origin HTTPS ngoài production', t => {
+  environment(t, {
+    PAYMENT_MODE: 'vnpay-sandbox', NODE_ENV: 'test',
+    VNPAY_TMN_CODE: 'TESTV200', VNPAY_HASH_SECRET: 'vnpay-fixture-secret-for-test-only',
+    VNPAY_PUBLIC_ORIGIN: 'http://test.example', INTERNAL_ALLOWED_IPS: '127.0.0.1',
+    INTERNAL_JWT_SECRET: 'test-operations-secret-with-at-least-thirty-two-bytes'
+  });
+  assert.throws(validateEnvironment, /VNPAY_PUBLIC_ORIGIN/);
+  process.env.VNPAY_PUBLIC_ORIGIN = 'https://test.example/callback';
+  assert.throws(validateEnvironment, /VNPAY_PUBLIC_ORIGIN/);
+  process.env.VNPAY_PUBLIC_ORIGIN = 'https://test.example';
+  assert.doesNotThrow(validateEnvironment);
+  process.env.NODE_ENV = 'production';
+  assert.throws(validateEnvironment, /vnpay-sandbox/);
+});
+
 test('email SMTP cần cấu hình rõ và SITE_URL không nhận đường dẫn tùy ý', t => {
   environment(t, { EMAIL_MODE: 'smtp', SMTP_HOST: '', MAIL_FROM: '', SITE_URL: 'https://tour.example' });
   assert.throws(validateEnvironment, /SMTP_HOST/);

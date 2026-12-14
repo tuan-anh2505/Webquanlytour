@@ -13,10 +13,21 @@ test('booking chuẩn hóa liên hệ và từ chối gán giá/chỗ/trạng th
   const value = validate.create(input());
   assert.equal(value.contact_name, 'Nguyễn An');
   assert.equal(value.contact_email, 'an@example.com');
-  for (const key of ['customer_id', 'status', 'seat_count', 'subtotal', 'total_price', 'promotion_code']) {
+  for (const key of ['customer_id', 'status', 'seat_count', 'subtotal', 'total_price', 'discount_amount', 'promotion_id']) {
     assert.throws(() => validate.create({ ...input(), [key]: '1' }), { status: 400 });
   }
   assert.throws(() => validate.create({ ...input(), passengers: [{ full_name: 'An', passenger_type: 'adult', unit_price: 0 }] }), { status: 400 });
+  assert.equal(validate.create({ ...input(), promotion_code: ' thang-12 ' }).promotion_code, 'THANG-12');
+  assert.throws(() => validate.create({ ...input(), promotion_code: ['INVALID'] }), { status: 400 });
+});
+
+test('kiểm tra mã chỉ cần loại khách và từ chối nhận tiền hoặc chủ đơn của client', () => {
+  const request = { schedule_id: '10', passenger_types: ['adult', 'child'], promotion_code: 'xuan20' };
+  assert.deepEqual(validate.quote(request), {
+    schedule_id: '10', passengers: [{ passenger_type: 'adult' }, { passenger_type: 'child' }], promotion_code: 'XUAN20'
+  });
+  assert.throws(() => validate.quote({ ...request, subtotal: 1 }), { status: 400 });
+  assert.throws(() => validate.quote({ ...request, passenger_types: ['child'] }), { status: 400 });
 });
 
 test('yêu cầu người lớn, giới hạn 30 người và chặn giấy tờ/ngày sinh không hợp lệ', () => {

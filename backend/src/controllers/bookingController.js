@@ -4,6 +4,8 @@ const validate = require('../validators/bookingValidator');
 const { getPaymentConfig } = require('../config/payment');
 
 module.exports = {
+  /** Xem số tiền giảm từ giá server mà chưa tạo đơn hoặc giữ lượt mã. */
+  async quote(req, res) { res.json({ data: await service.quoteBooking(req.body) }); },
   /** Customer tạo đơn của chính mình; key retry nằm trong header, không nhận customer_id. */
   async create(req, res) {
     const result = await service.createBooking(req.user.id, req.body, req.get('Idempotency-Key'));
@@ -15,7 +17,11 @@ module.exports = {
   async detailCustomer(req, res) {
     const booking = await service.getBooking(validate.id(req.params.id, 'Booking'), { customerId: req.user.id });
     const payment = getPaymentConfig();
-    res.json({ data: { ...booking, payment_enabled: payment.enabled && Boolean(payment.webhookSecret) } });
+    res.json({ data: {
+      ...booking,
+      payment_mode: payment.mode,
+      payment_enabled: payment.mode === 'vnpay-sandbox' ? payment.enabled : payment.enabled && Boolean(payment.webhookSecret)
+    } });
   },
   /** Hủy đơn chính chủ trước giờ khởi hành, hoàn chỗ và yêu cầu hoàn tiền nếu cần. */
   async cancelCustomer(req, res) { res.json({ data: await service.cancelBooking(validate.id(req.params.id, 'Booking'), { customerId: req.user.id, reason: validate.cancellation(req.body) }) }); },

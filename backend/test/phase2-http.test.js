@@ -65,6 +65,21 @@ test('tạo booking chuyển user ID từ JWT và khóa retry header tới nghi�
   assert.equal(result.body.replay, false);
 });
 
+test('tính thử mã yêu cầu Customer và quản trị mã tách quyền đọc/ghi', async t => {
+  setup(t, ['promotions.read']);
+  const promotion = require('../src/models/PromotionModel');
+  t.mock.method(promotion, 'list', async () => ({ data: [], meta: { total: 0 } }));
+  t.mock.method(service, 'quoteBooking', async body => ({ promotion_code: body.promotion_code, total_price: '85.00' }));
+  const draft = { schedule_id: '10', passenger_types: ['adult'], promotion_code: 'XUAN20' };
+  assert.equal((await request('/bookings/quote', { method: 'POST', body: draft })).status, 401);
+  const quote = await request('/bookings/quote', { id: '3', method: 'POST', body: draft });
+  assert.equal(quote.status, 200);
+  assert.equal(quote.body.data.total_price, '85.00');
+  assert.equal((await request('/manage/promotions', { id: '3' })).status, 401);
+  assert.equal((await request('/manage/promotions', { id: '2', portal: 'operations' })).status, 200);
+  assert.equal((await request('/manage/promotions', { id: '2', portal: 'operations', method: 'POST', body: {} })).status, 403);
+});
+
 test('retry trả 200; chi tiết và hủy dùng chính chủ từ token, không nhận owner qua query', async (t) => {
   setup(t);
   t.mock.method(service, 'createBooking', async () => ({ booking: { id: '21' }, replay: true }));

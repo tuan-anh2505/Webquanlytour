@@ -15,3 +15,9 @@ export function findPaymentMethod(id) {
 export function paymentStatusLabel(payment) {
   return payment.replaced ? 'Đã đổi phương thức' : paymentStatuses[payment.status] || payment.status;
 }
+
+export function paymentGatewayLabel(gateway) {
+  if (gateway === 'mock') return 'Mô phỏng';
+  if (gateway === 'vnpay-sandbox') return 'VNPAY Sandbox';
+  return gateway;
+}

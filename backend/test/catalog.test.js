@@ -40,6 +40,15 @@ test('kiểm tra tiền chính xác, loại tour và thứ tự khoảng lọc',
     }
 });
 
+test('kiểm tra bộ lọc tìm lịch phù hợp và giới hạn cách sắp xếp', () => {
+    assert.deepEqual(validate.listQuery({ departure_location: ' Hà Nội ', category_slug: 'combo', seats: '4', duration_min: '2', duration_max: '5', sort: 'price_asc' }), {
+        page: 1, limit: 12, departure_location: 'Hà Nội', category_slug: 'combo', seats: 4, duration_min: 2, duration_max: 5, sort: 'price_asc'
+    });
+    for (const query of [{ departure_location: ['Hà Nội'] }, { seats: '31' }, { seats: '0' }, { sort: 'title' }, { duration_min: '4', duration_max: '2' }, { category_slug: 'Combo ưu đãi' }]) {
+        assert.throws(() => validate.listQuery(query), { status: 400 });
+    }
+});
+
 test('bảo vệ trường nội bộ và kiểm tra quan hệ số ngày/số đêm', () => {
     assert.throws(() => validate.tour({ created_by: 1 }, true), { status: 400 });
     assert.throws(() => validate.schedule({ booked_seats: 0 }, true), { status: 400 });
@@ -71,6 +80,19 @@ test('danh sách Guest luôn lọc active và từ khóa chỉ nằm trong tham 
         assert.ok(call.params.includes(`%${malicious}%`));
     }
     assert.deepEqual(calls[1].params.slice(-2), [10, 10]);
+});
+
+test('danh sách dùng cùng lịch để lọc ngày, số chỗ, giá và hiển thị kết quả', async () => {
+    answers = [[{ total: 1 }], [{ id: '4', next_schedule_id: '19', next_adult_price: '1500000.00' }]];
+    const filters = validate.listQuery({ seats: '4', departure_from: '2027-03-01', departure_to: '2027-03-08', max_price: '2000000', departure_location: 'Hà Nội', duration_max: '3', sort: 'price_desc' });
+    const result = await TourModel.list(filters);
+    assert.equal(result.data[0].next_schedule_id, '19');
+    for (const call of calls) {
+        assert.match(call.sql, /candidate.status='open'.*candidate.max_capacity-candidate.booked_seats >= \?.*candidate.departure_date >= \?.*candidate.departure_date < DATE_ADD\(\?, INTERVAL 1 DAY\).*COALESCE\(candidate.adult_price_override,t.base_price\) <= \?/);
+        assert.match(call.sql, /t\.departure_location LIKE \?.*t\.duration_days <= \?.*s\.id IS NOT NULL/);
+        assert.deepEqual(call.params.slice(0, 6), [4, '2027-03-01', '2027-03-08', '2000000', '%Hà Nội%', 3]);
+    }
+    assert.match(calls[1].sql, /ORDER BY s\.id IS NULL,COALESCE\(s\.adult_price_override,t\.base_price\) DESC/);
 });
 
 test('không cho đọc tour nháp/ẩn qua ID hoặc endpoint lịch khởi hành', async () => {

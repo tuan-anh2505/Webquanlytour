@@ -15,6 +15,7 @@ const { publicRouter, manageRouter } = require('./routes/tourRoutes');
 const bookingRoutes = require('./routes/bookingRoutes');
 const paymentRoutes = require('./routes/paymentRoutes');
 const siteRoutes = require('./routes/siteRoutes');
+const consultationRoutes = require('./routes/consultationRoutes');
 
 // Tách ứng dụng khỏi listen để kiểm thử HTTP mà không khởi động server của người dùng.
 const app = express();
@@ -70,10 +71,15 @@ app.use(`${internalPath}/login`, createRateLimiter({
 }));
 app.use(internalPath, internalAuthRoutes);
 app.use('/api/manage', internalNetwork);
+app.use('/api/manage/company', require('./routes/companyRoutes'));
+app.use('/api/manage/consultations', consultationRoutes.manageRouter);
+app.use('/api/manage/promotions', require('./routes/promotionRoutes'));
+app.use('/api/consultations', consultationRoutes.publicRouter);
 app.use('/api/manage', require('./routes/operationRoutes'));
 app.use('/api/manage/users', userRoutes);
 app.use('/api/bookings', paymentRoutes.bookingPaymentRouter);
 app.use('/api/bookings', bookingRoutes.customerRouter);
+app.use('/api/payments/vnpay', require('./routes/vnpayRoutes'));
 app.use('/api/payments', paymentRoutes.customerRouter);
 app.use('/api/manage/bookings', bookingRoutes.manageRouter);
 app.use('/api/manage/payments', paymentRoutes.manageRouter);

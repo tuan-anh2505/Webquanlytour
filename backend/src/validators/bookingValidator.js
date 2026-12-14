@@ -1,5 +1,7 @@
 const common = require('./authValidator');
-const { id } = require('./tourValidator');
+const { id, money } = require('./tourValidator');
+const promotion = require('./promotionValidator');
+const PASSENGER_TYPES = ['adult', 'child', 'infant'];
 
 /** Tạo lỗi đầu vào có HTTP status để API trả JSON thống nhất. */
 function invalid(message, field) { throw common.validationError(message, field); }
@@ -20,7 +22,7 @@ function birthDate(value) {
 function passenger(body) {
   common.objectBody(body);
   common.allowFields(body, ['full_name', 'passenger_type', 'date_of_birth', 'gender', 'document_type', 'document_number']);
-  if (!['adult', 'child', 'infant'].includes(body.passenger_type)) invalid('Loại hành khách không hợp lệ.', 'passenger_type');
+  if (!PASSENGER_TYPES.includes(body.passenger_type)) invalid('Loại hành khách không hợp lệ.', 'passenger_type');
   const result = {
     full_name: common.text(body.full_name, 'full_name', { max: 150 }),
     passenger_type: body.passenger_type,
@@ -35,22 +37,42 @@ function passenger(body) {
   return result;
 }
 
-/** Booking chỉ nhận lịch, liên hệ và hành khách; chặn gán giá, trạng thái hoặc chủ đơn. */
+/** Booking nhận lịch, liên hệ, hành khách và mã; giá và trạng thái do server quyết định. */
 function create(body) {
   common.objectBody(body);
-  common.allowFields(body, ['schedule_id', 'contact_name', 'contact_email', 'contact_phone', 'customer_note', 'passengers']);
+  common.allowFields(body, ['schedule_id', 'contact_name', 'contact_email', 'contact_phone', 'customer_note', 'passengers', 'promotion_code', 'quoted_total']);
   if (!Array.isArray(body.passengers) || body.passengers.length < 1 || body.passengers.length > 30) invalid('Mỗi booking cần từ 1 đến 30 hành khách.', 'passengers');
   const passengers = body.passengers.map(passenger);
   if (!passengers.some(item => item.passenger_type === 'adult')) invalid('Booking cần ít nhất một người lớn.', 'passengers');
   const phone = common.phone(body.contact_phone);
   if (!phone) invalid('Vui lòng nhập số điện thoại liên hệ.', 'contact_phone');
+  const promotionCode = promotion.code(body.promotion_code, false);
+  if (body.quoted_total !== undefined && !promotionCode) invalid('Chỉ xác nhận giá dự tính kèm theo mã giảm giá.', 'quoted_total');
   return {
     schedule_id: id(body.schedule_id, 'Lịch khởi hành'),
     contact_name: common.text(body.contact_name, 'contact_name', { max: 150 }),
     contact_email: common.email(body.contact_email),
     contact_phone: phone,
     customer_note: common.text(body.customer_note, 'customer_note', { required: false, max: 5000 }),
+    promotion_code: promotionCode,
+    quoted_total: body.quoted_total === undefined ? null : money(body.quoted_total, 'Số tiền dự tính'),
     passengers
+  };
+}
+
+/** Dự tính mã giảm giá chỉ cần loại hành khách, chưa cần dữ liệu cá nhân. */
+function quote(body) {
+  common.objectBody(body);
+  common.allowFields(body, ['schedule_id', 'passenger_types', 'promotion_code']);
+  const types = body.passenger_types;
+  if (!Array.isArray(types) || !types.length || types.length > 30
+    || types.some(type => !PASSENGER_TYPES.includes(type)) || !types.includes('adult')) {
+    invalid('Chọn từ 1 đến 30 hành khách, bao gồm ít nhất một người lớn.', 'passenger_types');
+  }
+  return {
+    schedule_id: id(body.schedule_id, 'Lịch khởi hành'),
+    promotion_code: promotion.code(body.promotion_code),
+    passengers: types.map(type => ({ passenger_type: type }))
   };
 }
 
@@ -87,4 +109,4 @@ function confirmation(body) {
   return common.text(body.note, 'note', { required: false, max: 500 }) || 'Nhân viên xác nhận booking đã đủ điều kiện.';
 }
 
-module.exports = { create, list, cancellation, confirmation, idempotencyKey, id, passenger };
+module.exports = { create, quote, list, cancellation, confirmation, idempotencyKey, id, passenger };

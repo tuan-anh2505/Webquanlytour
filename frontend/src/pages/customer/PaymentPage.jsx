@@ -8,7 +8,7 @@ import { Feedback, RequestState } from '../../components/Feedback';
 import { FormField } from '../../components/FormField';
 import { bookingStatuses, refundStatuses, friendlyRefundReason, holdSeconds } from '../../services/booking';
 import { money, dateTime } from '../../services/format';
-import { findPaymentMethod, paymentStatusLabel } from '../../services/payment';
+import { findPaymentMethod, paymentGatewayLabel, paymentStatusLabel } from '../../services/payment';
 
 /** Đọc giao dịch của đúng phiên rồi xác nhận qua bộ mô phỏng đã có. */
 export function PaymentPage({ manage = false }) {
@@ -42,6 +42,7 @@ function PaymentRecord({ payment, manage, base, reload }) {
   // Sau webhook, hiển thị bản ghi server vừa trả về. Khi làm mới trang sẽ đọc lại API.
   const current = result || payment;
   const simulated = current.payment_gateway === 'mock';
+  const vnpaySandbox = current.payment_gateway === 'vnpay-sandbox';
   const legacyMethod = simulated && !manage ? params.get('method') : null;
   const method = findPaymentMethod(current.payment_method || legacyMethod);
   const booking = current.booking;
@@ -93,8 +94,8 @@ function PaymentRecord({ payment, manage, base, reload }) {
   return <>
     <Feedback {...state} />
     <section className="panel">
-      {simulated && <p className="checkout-mode">Môi trường kiểm thử · Không thu tiền</p>}
-      <h2>{method?.name || 'Thông tin thanh toán'}</h2>
+      {(simulated || vnpaySandbox) && <p className="checkout-mode">Môi trường kiểm thử · Không thu tiền</p>}
+      <h2>{method?.name || paymentGatewayLabel(current.payment_gateway) || 'Thông tin thanh toán'}</h2>
       <div className="payment-amount">{money(current.amount)}</div>
       <dl className="profile-details">
         <div><dt>Mã giao dịch</dt><dd className="payment-reference">{current.payment_reference}</dd></div>
@@ -115,8 +116,13 @@ function PaymentRecord({ payment, manage, base, reload }) {
       </div>}
       {current.status === 'failed' && !current.replaced && <div className="notice error">
         Giao dịch không thành công.
-        {!manage && booking?.status === 'pending' && holdOpen && current.mode === 'mock' &&
-          <> <Link className="text-button" to={bookingPath + '/checkout'}>Chọn phương thức để thử lại</Link></>}
+        {!manage && booking?.status === 'pending' && holdOpen && ['mock', 'vnpay-sandbox'].includes(current.mode) &&
+          <> <Link className="text-button" to={bookingPath + '/checkout'}>Về trang thanh toán để thử lại</Link></>}
+      </div>}
+      {vnpaySandbox && current.status === 'processing' && <div className="notice info">
+        Đang chờ xác nhận từ VNPAY. Dùng nút Làm mới để kiểm tra trạng thái trước khi thử lại.
+        {!manage && booking?.status === 'pending' && holdOpen && current.mode === 'vnpay-sandbox' &&
+          <> <Link className="text-button" to={bookingPath + '/checkout'}>Về trang thanh toán</Link></>}
       </div>}
       {pending && current.mode !== 'mock' && <p className="notice info">Thanh toán trực tuyến hiện chưa khả dụng.</p>}
       {pending && !holdOpen && <p className="notice info">Thời gian giữ chỗ đã kết thúc. <Link className="text-button" to={bookingPath}>Kiểm tra đặt chỗ</Link></p>}

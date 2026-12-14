@@ -2,6 +2,8 @@ const pool = require('../config/db');
 const Booking = require('./BookingModel');
 const Notification = require('./NotificationModel');
 const { sampleCustomerEmails, customerEmailPlaceholders, isSampleBooking } = require('../config/sampleData');
+const { TEST_PAYMENT_GATEWAYS } = require('../config/payment');
+const testGatewayFilter = `p.payment_gateway IN (${TEST_PAYMENT_GATEWAYS.map(gateway => `'${gateway}'`).join(',')})`;
 
 /** Định dạng danh sách nhất quán, không đưa dữ liệu giả vào dashboard. */
 function paged(rows, total, filter) { return { data: rows, meta: { page: filter.page, limit: filter.limit, total: Number(total), totalPages: Math.ceil(Number(total) / filter.limit) } }; }
@@ -18,7 +20,7 @@ async function notifyTrip(connection, scheduleId, title) {
 }
 
 const Operations = {
-  /** Dashboard phân quyền từng nhóm số liệu; doanh thu tiền thật và mock được tách rõ. */
+  /** Dashboard phân quyền từng nhóm số liệu; doanh thu tiền thật và thử nghiệm được tách rõ. */
   async dashboard(user, range) {
     const data = { range, metrics: {}, trend: [], topTours: [], recentBookings: [], upcomingTrips: [] };
     const dateParams = [range.from, range.to];
@@ -34,8 +36,8 @@ const Operations = {
       data.trend = trend; data.topTours = top; data.recentBookings = recent;
     }
     if (can(user, 'payments.read')) {
-      const [paid] = await pool.query(`SELECT COALESCE(SUM(CASE WHEN p.payment_gateway<>'mock' THEN p.amount ELSE 0 END),0) AS gross,COALESCE(SUM(CASE WHEN p.payment_gateway='mock' THEN p.amount ELSE 0 END),0) AS mock FROM payments p JOIN bookings b ON b.id=p.booking_id WHERE NOT (${isSampleBooking}) AND p.status='success' AND p.paid_at>=? AND p.paid_at<DATE_ADD(?,INTERVAL 1 DAY)`, dateParams);
-      const [refunds] = await pool.query(`SELECT COALESCE(SUM(CASE WHEN p.payment_gateway<>'mock' THEN r.amount ELSE 0 END),0) AS returned,COALESCE(SUM(CASE WHEN p.payment_gateway='mock' THEN r.amount ELSE 0 END),0) AS mock_returned FROM refunds r JOIN payments p ON p.id=r.payment_id JOIN bookings b ON b.id=p.booking_id WHERE NOT (${isSampleBooking}) AND r.status='success' AND r.processed_at>=? AND r.processed_at<DATE_ADD(?,INTERVAL 1 DAY)`, dateParams);
+      const [paid] = await pool.query(`SELECT COALESCE(SUM(CASE WHEN NOT (${testGatewayFilter}) THEN p.amount ELSE 0 END),0) AS gross,COALESCE(SUM(CASE WHEN ${testGatewayFilter} THEN p.amount ELSE 0 END),0) AS mock FROM payments p JOIN bookings b ON b.id=p.booking_id WHERE NOT (${isSampleBooking}) AND p.status='success' AND p.paid_at>=? AND p.paid_at<DATE_ADD(?,INTERVAL 1 DAY)`, dateParams);
+      const [refunds] = await pool.query(`SELECT COALESCE(SUM(CASE WHEN NOT (${testGatewayFilter}) THEN r.amount ELSE 0 END),0) AS returned,COALESCE(SUM(CASE WHEN ${testGatewayFilter} THEN r.amount ELSE 0 END),0) AS mock_returned FROM refunds r JOIN payments p ON p.id=r.payment_id JOIN bookings b ON b.id=p.booking_id WHERE NOT (${isSampleBooking}) AND r.status='success' AND r.processed_at>=? AND r.processed_at<DATE_ADD(?,INTERVAL 1 DAY)`, dateParams);
       data.metrics.payments = { ...paid[0], ...refunds[0], currency: 'VND' };
     }
     if (can(user, 'tours.read')) {

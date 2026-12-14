@@ -18,14 +18,15 @@ function request() {
 }
 
 /** Adapter có mutex và snapshot rollback để thử hai request đồng thời với cùng số chỗ. */
-function store(t, { capacity = 2, booked = 0, price = '100.00', bookings = [], payments = [], failPassenger = false } = {}) {
+function store(t, { capacity = 2, booked = 0, price = '100.00', bookings = [], payments = [], promotion = null, failPassenger = false } = {}) {
   // Email/outbox được kiểm tra riêng trong notification.test; suite này tập trung transaction giá/chỗ.
   t.mock.method(require('../src/models/NotificationModel'), 'bookingEvent', async () => {});
   t.mock.method(require('../src/models/NotificationModel'), 'enqueue', async () => {});
   const state = {
     tour: { id: '3', status: 'active', base_price: price, child_price: '50.00', infant_price: '0.00' },
     schedule: { id: '10', tour_id: '3', status: 'open', max_capacity: capacity, booked_seats: booked, departure_date: '2030-02-01 08:00:00' },
-    bookings: structuredClone(bookings), passengers: [], history: [], refunds: [], payments: structuredClone(payments), commits: 0, rollbacks: 0
+    bookings: structuredClone(bookings), passengers: [], history: [], refunds: [], payments: structuredClone(payments),
+    promotion: structuredClone(promotion), commits: 0, rollbacks: 0
   };
   const writes = [];
   const connection = {
@@ -36,6 +37,8 @@ function store(t, { capacity = 2, booked = 0, price = '100.00', bookings = [], p
       if (sql.startsWith('SELECT * FROM payments')) return [state.payments.filter(row => row.status === 'success')];
       if (sql.startsWith('SELECT id,booking_id,amount,status FROM payments')) return [state.payments.filter(row => String(row.id) === String(params[0]))];
       if (sql.startsWith('SELECT * FROM refunds')) return [state.refunds.filter(row => String(row.payment_id) === String(params[0]))];
+      if (sql.startsWith('SELECT * FROM promotions WHERE code=')) return [state.promotion?.code === params[0] ? [structuredClone(state.promotion)] : []];
+      if (sql.startsWith('SELECT * FROM promotions WHERE id=')) return [state.promotion?.id === params[0] ? [structuredClone(state.promotion)] : []];
       writes.push({ sql, params });
       if (sql.startsWith('UPDATE tour_schedules SET booked_seats=booked_seats+')) {
         if (state.schedule.booked_seats + params[0] > state.schedule.max_capacity) return [{ affectedRows: 0 }];
@@ -45,9 +48,22 @@ function store(t, { capacity = 2, booked = 0, price = '100.00', bookings = [], p
         if (state.schedule.booked_seats < params[0]) return [{ affectedRows: 0 }];
         state.schedule.booked_seats -= params[0]; return [{ affectedRows: 1 }];
       }
+      if (sql.startsWith('UPDATE promotions SET used_count=used_count+')) {
+        if (state.promotion.used_count >= (state.promotion.max_usage ?? params[1])) return [{ affectedRows: 0 }];
+        state.promotion.used_count++;
+        return [{ affectedRows: 1 }];
+      }
+      if (sql.startsWith('UPDATE promotions SET used_count=used_count-')) {
+        if (state.promotion.used_count <= 0) return [{ affectedRows: 0 }];
+        state.promotion.used_count--;
+        return [{ affectedRows: 1 }];
+      }
       if (sql.startsWith('INSERT INTO bookings')) {
         const id = String(state.bookings.length + 20);
-        state.bookings.push({ id, booking_code: params[0], customer_id: params[1], schedule_id: params[2], contact_name: params[3], contact_email: params[4], contact_phone: params[5], seat_count: params[6], subtotal: params[7], total_price: params[8], currency: 'VND', status: params[9], hold_expires_at: params[10], confirmed_at: params[11], customer_note: params[12] });
+        const [booking_code, customer_id, schedule_id, contact_name, contact_email, contact_phone,
+          seat_count, subtotal, total_price, status, hold_expires_at, confirmed_at, customer_note, promotion_id, discount_amount] = params;
+        state.bookings.push({ id, booking_code, customer_id, schedule_id, contact_name, contact_email, contact_phone,
+          seat_count, subtotal, total_price, currency: 'VND', status, hold_expires_at, confirmed_at, customer_note, promotion_id, discount_amount });
         return [{ insertId: id }];
       }
       if (sql.startsWith('INSERT INTO booking_passengers')) {
@@ -88,6 +104,7 @@ function store(t, { capacity = 2, booked = 0, price = '100.00', bookings = [], p
     finally { release(); }
   }
   t.mock.method(Booking, 'byCode', async code => state.bookings.find(row => row.booking_code === code));
+  t.mock.method(pool, 'query', (sql, params) => connection.query(sql, params));
   t.mock.method(Booking, 'withLockedSchedule', async (id, work) => locked(work));
   t.mock.method(Booking, 'withLockedBooking', async (id, work) => locked(work, id));
   t.mock.method(Booking, 'detail', async (id, options) => {
@@ -135,6 +152,72 @@ test('hai retry cùng UUID đồng thời chỉ tạo một booking', async t =>
   assert.deepEqual(result.map(item => item.replay).sort(), [false, true]);
   assert.equal(state.bookings.length, 1);
   assert.equal(state.schedule.booked_seats, 1);
+});
+
+function coupon(overrides = {}) {
+  return { id: '5', code: 'XUAN20', status: 'active', discount_percent: 20,
+    max_discount_amount: '15.00', valid_from: NOW, valid_until: '2030-01-02 08:00:00',
+    max_usage: 1, used_count: 0, ...overrides };
+}
+
+test('mã giữ một lượt, snapshot mức giảm và retry vẫn trả đúng đơn khi mã đã tắt', async t => {
+  const { state } = store(t, { promotion: coupon() });
+  const input = { ...request(), promotion_code: ' xuan20 ' };
+  const first = await service.createBooking('7', input, KEY1);
+  assert.equal(first.booking.subtotal, '100.00');
+  assert.equal(first.booking.discount_amount, '15.00');
+  assert.equal(first.booking.total_price, '85.00');
+  assert.equal(first.booking.promotion_id, '5');
+  assert.equal(state.promotion.used_count, 1);
+  state.promotion.status = 'inactive';
+  assert.equal((await service.createBooking('7', input, KEY1)).replay, true);
+  await assert.rejects(service.createBooking('7', request(), KEY1), { status: 409 });
+  await service.cancelBooking(first.booking.id, { customerId: '7', reason: 'Đổi kế hoạch' });
+  await service.cancelBooking(first.booking.id, { customerId: '7', reason: 'Đổi kế hoạch' });
+  assert.equal(state.promotion.used_count, 0);
+  assert.equal(state.schedule.booked_seats, 0);
+});
+
+test('mã một lượt chỉ giảm một booking khi hai khách cùng đặt dù lịch còn chỗ', async t => {
+  const { state } = store(t, { promotion: coupon() });
+  const input = { ...request(), promotion_code: 'XUAN20' };
+  const results = await Promise.allSettled([service.createBooking('7', input, KEY1), service.createBooking('8', input, KEY2)]);
+  assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);
+  assert.match(results.find(result => result.status === 'rejected').reason.message, /hết lượt/i);
+  assert.equal(state.promotion.used_count, 1);
+  assert.equal(state.schedule.booked_seats, 1);
+});
+
+test('mức dự tính đã thay đổi cần xác nhận lại và chưa lấy lượt mã hay ghế', async t => {
+  const { state } = store(t, { promotion: coupon() });
+  await assert.rejects(service.createBooking('7', { ...request(), promotion_code: 'XUAN20', quoted_total: '80.00' }, KEY1), { status: 409 });
+  assert.equal(state.promotion.used_count, 0);
+  assert.equal(state.schedule.booked_seats, 0);
+  const { booking } = await service.createBooking('7', { ...request(), promotion_code: 'XUAN20', quoted_total: '85.00' }, KEY1);
+  assert.equal(booking.total_price, '85.00');
+});
+
+test('tính thử mã dùng giá thật theo lịch, làm tròn theo đồng và không ghi dữ liệu', async t => {
+  const seen = [];
+  t.mock.method(pool, 'query', async (sql, params) => {
+    seen.push(sql);
+    assert.match(sql, /^SELECT/);
+    if (sql.includes('FROM tour_schedules')) return [[{ id: '10', now: NOW, adult_price_override: '101.00', base_price: '200.00' }]];
+    assert.deepEqual(params, ['XUAN20']);
+    return [[coupon({ discount_percent: 33, max_discount_amount: null })]];
+  });
+  assert.deepEqual(await service.quoteBooking({ schedule_id: '10', passenger_types: ['adult'], promotion_code: 'xuan20' }), {
+    promotion_code: 'XUAN20', subtotal: '101.00', discount_amount: '33.00', total_price: '68.00', currency: 'VND'
+  });
+  assert.equal(seen.length, 2);
+});
+
+test('lỗi ghi hành khách khôi phục cả lượt mã, ghế và đơn', async t => {
+  const { state } = store(t, { promotion: coupon(), failPassenger: true });
+  await assert.rejects(service.createBooking('7', { ...request(), promotion_code: 'XUAN20' }, KEY1), { code: 'TEST_WRITE_FAILURE' });
+  assert.equal(state.promotion.used_count, 0);
+  assert.equal(state.schedule.booked_seats, 0);
+  assert.equal(state.bookings.length, 0);
 });
 
 test('lỗi ghi hành khách rollback booking và chỗ đã giữ', async t => {

@@ -21,7 +21,7 @@ function paged(rows, total, filter) { return { data: rows, meta: { page: filter.
 const Content = {
   /** Guest chỉ đọc bài đã xuất bản; tìm kiếm cả tên, tóm tắt và nội dung. */
   async articles(filter, manage = false) {
-    const conditions = manage ? [] : ["a.status='published'", 'a.published_at<=CURRENT_TIMESTAMP'];
+    const conditions = manage ? [] : ["a.status='published'", 'a.published_at<=CURRENT_TIMESTAMP', "a.slug NOT LIKE 'policy-%'"];
     const params = [];
     if (manage && filter.status) { conditions.push('a.status=?'); params.push(filter.status); }
     if (filter.q) { conditions.push('(a.title LIKE ? OR a.summary LIKE ? OR a.content LIKE ?)'); params.push(...Array(3).fill(`%${filter.q}%`)); }

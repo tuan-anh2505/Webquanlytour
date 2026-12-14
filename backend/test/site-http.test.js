@@ -11,6 +11,7 @@ const User = require('../src/models/UserModel');
 const Content = require('../src/models/ContentModel');
 const Operations = require('../src/models/OperationsModel');
 const Notification = require('../src/models/NotificationModel');
+const Consultation = require('../src/models/ConsultationModel');
 const { getPortalConfig } = require('../src/config/authPortal');
 pool.query = pool.getConnection = async () => { throw new Error('HTTP test không được đọc/ghi DB thật.'); };
 const app = require('../src/app');
@@ -36,6 +37,36 @@ test('Guest đọc bài viết và review, không bị customer middleware chặ
   assert.equal((await request('/tours/1/reviews')).status, 200);
   assert.equal((await request('/wishlist')).status, 401);
   assert.equal((await request('/notifications')).status, 401);
+});
+
+test('Guest gửi yêu cầu tư vấn đã đồng ý và nhận xác nhận không kèm dữ liệu liên hệ', async t => {
+  const create = t.mock.method(Consultation, 'create', async data => {
+    assert.equal(data.topic, 'group');
+    assert.equal(data.phone, '0900000000');
+    assert.equal(data.group_size, 12);
+  });
+  const body = { topic: 'group', full_name: 'Khách kiểm thử', message: 'Tư vấn lịch đi', group_size: 12, phone: '0900 000 000', consent: true };
+  assert.equal((await request('/consultations', { method: 'POST', body: { ...body, consent: false } })).status, 400);
+  assert.equal((await request('/consultations', { method: 'POST', body: { ...body, phone: '' } })).status, 400);
+  assert.equal((await request('/consultations', { method: 'POST', body: { ...body, status: 'handled' } })).status, 400);
+  assert.deepEqual(await request('/consultations', { method: 'POST', body }), { status: 201, body: { data: { received: true } } });
+  assert.equal(create.mock.callCount(), 1);
+});
+
+test('Yêu cầu tư vấn chỉ đọc và cập nhật bằng quyền nội bộ tương ứng', async t => {
+  setup(t, ['consultations.read']);
+  const list = t.mock.method(Consultation, 'list', async filter => {
+    assert.equal(filter.status, 'pending');
+    return { data: [] };
+  });
+  const update = t.mock.method(Consultation, 'update', async (id, status) => ({ id, status }));
+  assert.equal((await request('/manage/consultations')).status, 401);
+  assert.equal((await request('/manage/consultations', { id: '3' })).status, 401);
+  assert.equal((await request('/manage/consultations?status=pending', { id: '2', portal: 'operations' })).status, 200);
+  assert.equal((await request('/manage/consultations/8', { id: '2', portal: 'operations', method: 'PATCH', body: { status: 'handled' } })).status, 403);
+  assert.deepEqual((await request('/manage/consultations/8', { id: '1', portal: 'operations', method: 'PATCH', body: { status: 'handled' } })).body.data, { id: '8', status: 'handled' });
+  assert.equal(list.mock.callCount(), 1);
+  assert.equal(update.mock.callCount(), 1);
 });
 
 test('phiên vận hành không đọc dữ liệu riêng Customer và ngược lại', async t => {

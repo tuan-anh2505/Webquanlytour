@@ -3,6 +3,18 @@ export const bookingStatuses = { pending: 'Chờ xác nhận', confirmed: 'Đã 
 export const paymentStatuses = { unpaid: 'Chưa thanh toán', processing: 'Đang xử lý', success: 'Thành công', failed: 'Không thành công' };
 export const refundStatuses = { requested: 'Đã yêu cầu hoàn tiền', processing: 'Đang xử lý hoàn tiền', success: 'Đã hoàn tiền', failed: 'Hoàn tiền không thành công' };
 
+/** Giữ số khách đã chọn khi đi từ chi tiết tour qua đăng nhập rồi tới biểu mẫu. */
+export function initialPassengerTypes(params) {
+  function count(key, min, max) {
+    const value = params.get(key);
+    return /^\d+$/.test(value ?? '') ? Math.max(min, Math.min(max, Number(value))) : min;
+  }
+  const adults = count('adults', 1, 30);
+  const children = count('children', 0, 30 - adults);
+  const infants = count('infants', 0, 30 - adults - children);
+  return [...Array(adults).fill('adult'), ...Array(children).fill('child'), ...Array(infants).fill('infant')];
+}
+
 /** Chuyển dấu đánh dấu nội bộ của webhook thành lý do dễ hiểu trước khi hiển thị cho khách. */
 export function friendlyRefundReason(reason) {
   return typeof reason === 'string' ? reason.replace(/\[DUPLICATE_PAYMENT\]/g, 'Thanh toán trùng lặp:').trim() : '';

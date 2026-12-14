@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { safeReturnTo, bookingPath, safeOperationsReturnTo } from '../src/services/navigation.js';
 import { operationsLoginPath } from '../src/services/portalConfig.js';
+import { initialPassengerTypes } from '../src/services/booking.js';
 
 test('đường dẫn tiếp tục chỉ chấp nhận trang nội bộ an toàn', () => {
   for (const value of ['https://example.com', '//example.com', '/\\example.com', '/login?next=/', '/register', '/\nexample.com', null]) assert.equal(safeReturnTo(value), '/account');
@@ -11,6 +12,13 @@ test('đường dẫn tiếp tục chỉ chấp nhận trang nội bộ an toàn
 test('giữ tour và lịch khởi hành sau đăng nhập mà không mất BIGINT', () => {
   const path = bookingPath('9007199254740993', '12');
   assert.equal(path, '/booking/start?tour=9007199254740993&schedule=12');
+});
+
+test('giữ lại nhóm khách đã chọn và giới hạn 30 người trên biểu mẫu', () => {
+  const path = bookingPath('9007199254740993', '12', { adults: 2, children: 1, infants: 1 });
+  assert.deepEqual(initialPassengerTypes(new URL(path, 'http://localhost').searchParams), ['adult', 'adult', 'child', 'infant']);
+  assert.deepEqual(initialPassengerTypes(new URLSearchParams('adults=0&children=99&infants=2')), ['adult', ...Array(29).fill('child')]);
+  assert.deepEqual(initialPassengerTypes(new URLSearchParams('adults=abc&children=-2')), ['adult']);
 });
 
 test('cổng vận hành chỉ quay lại khu vực quản trị', () => {

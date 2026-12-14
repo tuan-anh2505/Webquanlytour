@@ -1,5 +1,16 @@
 import { Link } from 'react-router-dom';
 
+/** Chỉ quảng bá ưu đãi khi có nội dung do người vận hành xuất bản. */
+export function HomeOffer({ offer }) {
+  if (!offer) return null;
+  return <section className="container home-published-offer">
+    <div className="panel home-published-offer-inner">
+      <div><h2>{offer.title}</h2>{offer.summary && <p>{offer.summary}</p>}</div>
+      <Link className="button secondary" to="/uu-dai">Xem ưu đãi</Link>
+    </div>
+  </section>;
+}
+
 /** Thẻ điểm đến dùng nội dung tour đang mở; không hiển thị số liệu quảng cáo giả. */
 export function Destinations({ data }) {
   if (!data?.length) return null;

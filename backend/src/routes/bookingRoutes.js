@@ -1,10 +1,12 @@
 const express = require('express');
 const controller = require('../controllers/bookingController');
 const { authenticate, authenticateOperations, requireRoles, requirePermission } = require('../middlewares/auth');
+const { createRateLimiter } = require('../middlewares/security');
 
 // Booking chỉ bắt đầu sau đăng nhập Customer, các trang đọc tour vẫn công khai.
 const customerRouter = express.Router();
 customerRouter.use(authenticate, requireRoles('customer'));
+customerRouter.post('/quote', createRateLimiter({ max: 30, windowMs: 60000 }), controller.quote);
 customerRouter.post('/', controller.create);
 customerRouter.get('/', controller.listCustomer);
 customerRouter.get('/:id', controller.detailCustomer);

@@ -5,7 +5,16 @@ import { OPERATIONS_LOGIN_PATH } from '../services/portalConfig';
 
 /** Menu Giai đoạn 3 tuân theo đúng khóa quyền do backend cung cấp. */
 function ExtendedNavigation({ can }) {
-  return <>{can('trips.read') && <NavLink to="/admin/trips">Điều hành chuyến đi</NavLink>}{can('guides.read') && <NavLink to="/admin/guides">Hướng dẫn viên</NavLink>}{can('articles.read') && <NavLink to="/admin/articles">Bài viết & tin tức</NavLink>}{can('reviews.read') && <NavLink to="/admin/reviews">Kiểm duyệt đánh giá</NavLink>}<NavLink to="/admin/notifications">Thông báo của tôi</NavLink></>;
+  return <>
+    {can('consultations.read') && <NavLink to="/admin/consultations">Yêu cầu tư vấn</NavLink>}
+    {can('promotions.read') && <NavLink to="/admin/promotions">Khuyến mãi</NavLink>}
+    {can('trips.read') && <NavLink to="/admin/trips">Điều hành chuyến đi</NavLink>}
+    {can('guides.read') && <NavLink to="/admin/guides">Hướng dẫn viên</NavLink>}
+    {can('articles.read') && <NavLink to="/admin/articles">Bài viết & tin tức</NavLink>}
+    {can('reviews.read') && <NavLink to="/admin/reviews">Kiểm duyệt đánh giá</NavLink>}
+    {can('company.write') && <NavLink to="/admin/company">Thông tin doanh nghiệp</NavLink>}
+    <NavLink to="/admin/notifications">Thông báo của tôi</NavLink>
+  </>;
 }
 
 /** Báo cáo, nhật ký và giám sát mỗi phần có quyền riêng, mặc định Staff không được cấp. */

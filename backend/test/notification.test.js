@@ -39,12 +39,14 @@ test('email disabled vẫn lưu thông báo in-app, không tạo mail outbox', a
   assert.equal(writes, 1);
 });
 
-test('notification list/read loại mail.* và scope user trước cập nhật', async t => {
+test('notification list/read loại email và yêu cầu tư vấn nội bộ, scope user trước cập nhật', async t => {
   const calls = [];
   t.mock.method(pool, 'query', async (sql, params) => { calls.push({ sql, params }); return sql.includes('COUNT(*)') ? [[{ total: 0, unread: 0 }]] : [[]]; });
   await Notification.list('3', { page: 1, limit: 20 });
   await assert.rejects(Notification.markRead('3', '99'), { status: 404 });
+  await Notification.markRead('3');
   assert.ok(calls.every(call => call.sql.includes("type NOT LIKE 'mail.%'")));
+  assert.ok(calls.every(call => call.sql.includes("type NOT LIKE 'consultation.%'")));
   assert.deepEqual(calls[2].params, ['99', '3']);
 });
 

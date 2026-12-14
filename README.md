@@ -130,6 +130,22 @@ Tool không DROP/TRUNCATE và từ chối đích có bảng. Nếu phục hồi 
 
 Chi tiết chức năng và công dụng hàm: [Giai đoạn 4](docs/GIAI_DOAN_4.md). **Deploy frontend/backend/database được hoãn theo yêu cầu.** Nếu dùng Express phục vụ bản build local, đặt `SERVE_FRONTEND=true`, đồng bộ `SITE_URL` và `PUBLIC_ORIGIN` với origin đang mở để tải được module JavaScript có CORS.
 
+## Danh mục, tư vấn và khuyến mãi
+
+- Trang tour lọc theo nơi đi, điểm đến, thời lượng, ngày, số chỗ cần dùng và giá. Khi lọc theo lịch, giá và chỗ còn lại thuộc cùng một lịch phù hợp. Trang chi tiết cho xem ngày đi/về, chọn số hành khách và tính tạm giá trước khi đăng nhập đặt tour.
+- `/lien-he`, `/dich-vu/combo` và `/dich-vu/visa` tiếp nhận yêu cầu của khách. Nhân viên có `consultations.read` xem tại `/admin/consultations`. Quyền `consultations.write` dùng để đánh dấu trạng thái. Yêu cầu được lưu trong `notifications` với loại riêng, tách khỏi thông báo tài khoản. Hệ thống cần có ít nhất một Admin hoạt động để nhận yêu cầu.
+- `/admin/company` dùng quyền `company.write` và lưu hồ sơ `company_profile.id=1`. Có thể đặt `VITE_ZALO_URL` và `VITE_MESSENGER_URL` theo kênh tư vấn doanh nghiệp xác nhận. Khối nội dung hỗ trợ trên trang quản trị liệt kê các slug bài viết dùng để công bố chính sách và ưu đãi. Dùng danh mục slug `combo` cho các sản phẩm combo đã nhập.
+- `/admin/promotions` quản lý mã giảm giá, thời hạn, trần và lượt dùng. Khách kiểm tra mã tại form đặt chỗ. Backend áp dụng lại trong transaction tạo đơn và lưu giá đã chốt vào booking. Staff cần được cấp quyền đọc hoặc ghi tương ứng.
+
+## Kiểm thử VNPAY Sandbox
+
+1. Đăng ký thông tin kết nối ở cổng Sandbox từ tài liệu VNPAY để nhận `vnp_TmnCode` và `vnp_HashSecret` qua email. [Tài liệu kết nối VNPAY](https://sandbox.vnpayment.vn/apis/docs/thanh-toan-pay/pay.html)
+2. Chạy môi trường kiểm thử với database riêng. Dùng một HTTPS origin phục vụ frontend và chuyển tiếp các request `/api` tới Express. Cùng origin này được dùng khi trình duyệt khởi tạo đơn và quay về từ VNPAY.
+3. Đặt `PAYMENT_MODE=vnpay-sandbox`, `VNPAY_TMN_CODE`, `VNPAY_HASH_SECRET` và `VNPAY_PUBLIC_ORIGIN` trong môi trường backend. Khai báo IPN `<origin>/api/payments/vnpay/ipn` với VNPAY. Đường quay lại của trình duyệt là `<origin>/api/payments/vnpay/return`.
+4. Đặt thử tour và mở VNPAY từ trang chọn phương thức. Kiểm tra trạng thái trên trang giao dịch và báo cáo. Chỉ IPN được xác minh mới cập nhật giao dịch. Khoản thu thử được tách khỏi doanh thu thật. Kiểm thử kỹ các trường hợp giá không khớp, gửi IPN lặp và giao dịch đến sau khi hết hạn giữ chỗ.
+
+Để nhận tiền thật, doanh nghiệp đăng ký **cổng thanh toán website** với VNPAY, cung cấp hồ sơ theo loại hình và ký hợp đồng để được cấp thông tin production. Việc mở cổng thật còn cần kiểm thử đối soát, truy vấn trạng thái và hoàn tiền. Trong bản hiện tại, VNPAY Sandbox chỉ chạy ở môi trường thử nghiệm. [Đăng ký đối tác VNPAY](https://doitac.vnpay.vn/hdsd/pages/hdsd-merchant-omni/faq.html)
+
 ## Đưa website vào kinh doanh
 
 1. **Chốt tour và thông tin doanh nghiệp.** Bắt đầu với 2–3 tour có giá, lịch và số chỗ đã xác nhận với đối tác. Nhập tên pháp nhân, mã số doanh nghiệp, địa chỉ, hotline và email hỗ trợ. Công bố nội dung gồm và không gồm, phụ thu, mốc hủy, điều kiện hoàn tiền, thông tin tập trung và đầu mối xử lý khiếu nại. Rà soát hồ sơ, giấy phép và điều kiện lữ hành nội địa áp dụng cho đơn vị vận hành. [Luật Du lịch](https://vanban.chinhphu.vn/default.aspx?docid=190290&pageid=27160)

@@ -1,5 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
+const { createHmac } = require('node:crypto');
 const express = require('express');
 const jwt = require('jsonwebtoken');
 process.env.JWT_SECRET = 'payment-tests-customer-secret-with-thirty-two-bytes';
@@ -44,7 +45,8 @@ function fixture(t, overrides = {}) {
             if (/^SELECT id(?:,amount,currency)? FROM payments WHERE booking_id=/.test(sql)) return [state.payments.filter((payment) => payment.booking_id === params[0] && payment.status === 'success' && payment.id !== params[1]).map((row) => ({ ...row }))];
             if (sql.startsWith('INSERT INTO payments')) {
                 state.inserts++;
-                state.payments.push({ id: String(state.payments.length + 1), booking_id: params[0], payment_reference: params[1], payment_gateway: 'mock', amount: params[2], currency: params[3], status: 'processing', provider_transaction_id: null });
+                const [bookingId, reference, gateway, amount, currency] = params.length === 5 ? params : [...params.slice(0, 2), 'mock', ...params.slice(2)];
+                state.payments.push({ id: String(state.payments.length + 1), booking_id: bookingId, payment_reference: reference, payment_gateway: gateway, amount, currency, status: 'processing', provider_transaction_id: null, created_at: ctx.now });
                 return [{ insertId: state.payments.length }];
             }
             if (sql.startsWith("UPDATE payments SET status='failed',provider_transaction_id=")) {
@@ -101,6 +103,119 @@ function fixture(t, overrides = {}) {
     state.event = (payment, overrides = {}) => Buffer.from(JSON.stringify({ payment_reference: payment.payment_reference, provider_transaction_id: 'mock-provider-1', gateway: 'mock', amount: String(payment.amount), currency: payment.currency, status: 'success', ...overrides }));
     return state;
 }
+
+const SANDBOX_TMN = 'TESTV200';
+const SANDBOX_SECRET = 'vnpay-fixture-secret-for-test-only';
+const SANDBOX_ORIGIN = 'https://test.example';
+
+function vnpayFixture(t) {
+    const settings = { PAYMENT_MODE: 'vnpay-sandbox', VNPAY_TMN_CODE: SANDBOX_TMN, VNPAY_HASH_SECRET: SANDBOX_SECRET, VNPAY_PUBLIC_ORIGIN: SANDBOX_ORIGIN };
+    const previous = Object.fromEntries(Object.keys(settings).map(key => [key, process.env[key]]));
+    Object.assign(process.env, settings);
+    t.after(() => {
+        for (const [key, value] of Object.entries(previous)) {
+            if (value === undefined) delete process.env[key];
+            else process.env[key] = value;
+        }
+    });
+    return fixture(t, { total_price: '2690000.00' });
+}
+
+function signedVnpay(reference, overrides = {}) {
+    const params = {
+        vnp_Amount: '269000000', vnp_BankCode: 'NCB', vnp_OrderInfo: 'Thanh toan dat tour BK-test',
+        vnp_ResponseCode: '00', vnp_TmnCode: SANDBOX_TMN, vnp_TransactionNo: '1703289984',
+        vnp_TransactionStatus: '00', vnp_TxnRef: reference, ...overrides
+    };
+    const canonical = Object.keys(params).sort().map(key => `${key}=${encodeURIComponent(params[key]).replaceAll('%20', '+')}`).join('&');
+    return { ...params, vnp_SecureHash: createHmac('sha512', SANDBOX_SECRET).update(canonical).digest('hex') };
+}
+
+test('Sandbox khóa số tiền và hạn giữ chỗ, ký URL VNPAY và tái sử dụng cùng lần thanh toán', async t => {
+    const state = vnpayFixture(t);
+    await assert.rejects(service.createVnpayCheckout('3', '19', '127.0.0.1'), { status: 404 });
+    await assert.rejects(service.create('3', '10'), { status: 503 });
+    const results = await Promise.all([service.createVnpayCheckout('3', '10', '::ffff:127.0.0.1'), service.createVnpayCheckout('3', '10', '::1')]);
+    assert.deepEqual(results[0], results[1]);
+    assert.equal(state.inserts, 1);
+    assert.equal(state.payments[0].payment_gateway, 'vnpay-sandbox');
+    const url = new URL(results[0].checkout_url);
+    assert.equal(url.origin + url.pathname, 'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html');
+    assert.equal(url.searchParams.get('vnp_Amount'), '269000000');
+    assert.equal(url.searchParams.get('vnp_CreateDate'), '20270301070000');
+    assert.equal(url.searchParams.get('vnp_ExpireDate'), '20270301071500');
+    assert.equal(url.searchParams.get('vnp_TxnRef'), results[0].payment_reference);
+    assert.equal(url.searchParams.get('vnp_ReturnUrl'), `${SANDBOX_ORIGIN}/api/payments/vnpay/return`);
+    const [canonical, signature] = url.search.slice(1).split('&vnp_SecureHash=');
+    assert.match(canonical, /vnp_OrderInfo=Thanh\+toan\+dat\+tour\+BK-test/);
+    assert.equal(signature, createHmac('sha512', SANDBOX_SECRET).update(canonical).digest('hex'));
+});
+
+test('Return VNPAY chỉ điều hướng; IPN đối chiếu chữ ký, merchant, số tiền rồi xác nhận đúng một lần', async t => {
+    const state = vnpayFixture(t);
+    const { payment_reference: reference } = await service.createVnpayCheckout('3', '10', '127.0.0.1');
+    const event = signedVnpay(reference);
+    assert.equal(await service.vnpayReturnPath(event), `/payments/${reference}`);
+    assert.equal(state.payments[0].status, 'processing');
+    await assert.rejects(service.processVnpayIpn({ ...event, vnp_Amount: '10000' }), { rspCode: '97' });
+    await assert.rejects(service.processVnpayIpn({ ...event, vnp_Amount: [event.vnp_Amount, event.vnp_Amount] }), { rspCode: '97' });
+    await assert.rejects(service.processVnpayIpn(signedVnpay(reference, { vnp_TmnCode: 'OTHERV20' })), { rspCode: '97' });
+    await assert.rejects(service.processVnpayIpn(signedVnpay(reference, { vnp_Amount: '10000' })), { rspCode: '04' });
+    assert.equal((await service.processVnpayIpn(event)).replayed, false);
+    assert.equal((await service.processVnpayIpn(event)).replayed, true);
+    assert.equal(state.confirms, 1);
+    assert.equal(state.payments[0].status, 'success');
+});
+
+test('IPN đến sau khi hết hạn không xác nhận lại booking và chỉ tạo một yêu cầu hoàn thử nghiệm', async t => {
+    const state = vnpayFixture(t);
+    const { payment_reference: reference } = await service.createVnpayCheckout('3', '10', '127.0.0.1');
+    state.ctx.now = '2027-03-01 07:15:01';
+    const event = signedVnpay(reference);
+    await service.processVnpayIpn(event);
+    await service.processVnpayIpn(event);
+    assert.equal(state.ctx.booking.status, 'expired');
+    assert.equal(state.confirms, 0);
+    assert.equal(state.refundRequests, 1);
+    assert.equal(state.releases, 1);
+});
+
+test('Express gắn Sandbox đúng tuyến và chỉ IPN hợp lệ thay đổi trạng thái booking', async t => {
+    const state = vnpayFixture(t);
+    const User = require('../src/models/UserModel');
+    const { getPortalConfig } = require('../src/config/authPortal');
+    t.mock.method(User, 'findById', async id => ({ id, status: 'active', role: 'customer' }));
+    const server = require('../src/app').listen(0, '127.0.0.1');
+    await new Promise(resolve => server.once('listening', resolve));
+    t.after(() => new Promise(resolve => server.close(resolve)));
+    const base = `http://127.0.0.1:${server.address().port}/api/payments/vnpay`;
+    const config = getPortalConfig('customer');
+    function checkout(id, body = {}) {
+        const token = id ? jwt.sign({ portal: 'customer' }, config.secret, { subject: id, issuer: config.issuer, audience: config.audience, expiresIn: '1h' }) : '';
+        const headers = { 'Content-Type': 'application/json' };
+        if (token) headers.Authorization = `Bearer ${token}`;
+        return fetch(`${base}/bookings/3`, { method: 'POST', headers, body: JSON.stringify(body) });
+    }
+    assert.equal((await checkout()).status, 401);
+    assert.equal((await checkout('19')).status, 404);
+    assert.equal((await checkout('10', { amount: '10000' })).status, 400);
+    const opened = await checkout('10');
+    assert.equal(opened.status, 201);
+    const { data } = await opened.json();
+    const query = new URLSearchParams(signedVnpay(data.payment_reference));
+    const returned = await fetch(`${base}/return?${query}`, { redirect: 'manual' });
+    assert.equal(returned.status, 303);
+    assert.equal(returned.headers.get('Location'), `/payments/${data.payment_reference}`);
+    assert.equal(state.confirms, 0);
+    const ipn = await fetch(`${base}/ipn?${query}`);
+    assert.equal(ipn.status, 200);
+    assert.deepEqual(await ipn.json(), { RspCode: '00', Message: 'Confirm Success' });
+    const repeated = await fetch(`${base}/ipn?${query}`);
+    assert.equal((await repeated.json()).RspCode, '02');
+    const invalid = await fetch(`${base}/ipn?${query}&vnp_Amount=1`);
+    assert.equal((await invalid.json()).RspCode, '97');
+    assert.equal(state.confirms, 1);
+});
 
 test('webhook xác minh chữ ký, body nguyên bản và timestamp chống giả mạo', () => {
     const body = Buffer.from(JSON.stringify({ payment_reference: 'PAY-a', provider_transaction_id: 'tx-a', gateway: 'mock', amount: '100.01', currency: 'VND', status: 'success' }));

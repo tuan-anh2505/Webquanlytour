@@ -63,16 +63,46 @@ function buildFilters(filters, manage = false) {
     if (filters.q) { clauses.push('(t.title LIKE ? OR t.destination LIKE ? OR t.summary LIKE ?)'); const keyword = `%${filters.q}%`; params.push(keyword, keyword, keyword); }
     for (const key of ['category_id', 'tour_type']) if (filters[key]) { clauses.push(`t.${key} = ?`); params.push(filters[key]); }
     if (filters.destination) { clauses.push('t.destination LIKE ?'); params.push(`%${filters.destination}%`); }
-    if (filters.min_price !== undefined) { clauses.push('t.base_price >= ?'); params.push(filters.min_price); }
-    if (filters.max_price !== undefined) { clauses.push('t.base_price <= ?'); params.push(filters.max_price); }
-    if (filters.departure_from || filters.departure_to) {
-        const dates = ["s.tour_id = t.id", "s.status = 'open'", 's.departure_date >= CURRENT_TIMESTAMP'];
-        if (filters.departure_from) { dates.push('s.departure_date >= ?'); params.push(filters.departure_from); }
-        if (filters.departure_to) { dates.push('s.departure_date < DATE_ADD(?, INTERVAL 1 DAY)'); params.push(filters.departure_to); }
-        clauses.push(`EXISTS (SELECT 1 FROM tour_schedules s WHERE ${dates.join(' AND ')})`);
+    if (manage) {
+        if (filters.min_price !== undefined) { clauses.push('t.base_price >= ?'); params.push(filters.min_price); }
+        if (filters.max_price !== undefined) { clauses.push('t.base_price <= ?'); params.push(filters.max_price); }
+        if (filters.departure_from || filters.departure_to) {
+            const dates = ["s.tour_id = t.id", "s.status = 'open'", 's.departure_date >= CURRENT_TIMESTAMP'];
+            if (filters.departure_from) { dates.push('s.departure_date >= ?'); params.push(filters.departure_from); }
+            if (filters.departure_to) { dates.push('s.departure_date < DATE_ADD(?, INTERVAL 1 DAY)'); params.push(filters.departure_to); }
+            clauses.push(`EXISTS (SELECT 1 FROM tour_schedules s WHERE ${dates.join(' AND ')})`);
+        }
+    } else {
+        if (filters.category_slug) { clauses.push('c.slug = ?'); params.push(filters.category_slug); }
+        if (filters.departure_location) { clauses.push('t.departure_location LIKE ?'); params.push(`%${filters.departure_location}%`); }
+        if (filters.duration_min) { clauses.push('t.duration_days >= ?'); params.push(filters.duration_min); }
+        if (filters.duration_max) { clauses.push('t.duration_days <= ?'); params.push(filters.duration_max); }
+        if (filters.seats || filters.departure_from || filters.departure_to || filters.min_price !== undefined || filters.max_price !== undefined) clauses.push('s.id IS NOT NULL');
     }
     return { where: clauses.length ? `WHERE ${clauses.join(' AND ')}` : '', params };
 }
+
+/** Chọn một lịch bán được thỏa đồng thời ngày, số chỗ và giá, để thẻ tour hiển thị đúng kết quả lọc. */
+function matchingSchedule(filters) {
+    const clauses = ["candidate.tour_id=t.id", "candidate.status='open'", 'candidate.departure_date >= CURRENT_TIMESTAMP', 'candidate.max_capacity-candidate.booked_seats >= ?'];
+    const params = [filters.seats || 1];
+    if (filters.departure_from) { clauses.push('candidate.departure_date >= ?'); params.push(filters.departure_from); }
+    if (filters.departure_to) { clauses.push('candidate.departure_date < DATE_ADD(?, INTERVAL 1 DAY)'); params.push(filters.departure_to); }
+    const price = 'COALESCE(candidate.adult_price_override,t.base_price)';
+    if (filters.min_price !== undefined) { clauses.push(`${price} >= ?`); params.push(filters.min_price); }
+    if (filters.max_price !== undefined) { clauses.push(`${price} <= ?`); params.push(filters.max_price); }
+    return {
+        join: `LEFT JOIN tour_schedules s ON s.id=(SELECT candidate.id FROM tour_schedules candidate WHERE ${clauses.join(' AND ')} ORDER BY candidate.departure_date,candidate.id LIMIT 1)`,
+        params
+    };
+}
+
+const catalogOrder = new Map([
+    ['newest', 't.created_at DESC,t.id DESC'],
+    ['price_asc', 's.id IS NULL,COALESCE(s.adult_price_override,t.base_price),s.departure_date,t.id DESC'],
+    ['price_desc', 's.id IS NULL,COALESCE(s.adult_price_override,t.base_price) DESC,s.departure_date,t.id DESC'],
+    ['departure_asc', 's.id IS NULL,s.departure_date,t.created_at DESC,t.id DESC']
+]);
 
 /** Đọc lịch mở trong tương lai, chỉ chọn dữ liệu công khai và tính giá/số chỗ hiệu lực. */
 async function publicSchedules(tourId, connection = pool) {
@@ -130,13 +160,22 @@ const TourModel = {
     /** Tìm kiếm/phân trang tour với SQL tham số; đếm bằng cùng bộ lọc với danh sách. */
     async list(filters, manage = false) {
         const { where, params } = buildFilters(filters, manage);
+        const schedule = manage ? { join: '', params: [] } : matchingSchedule(filters);
+        const source = `FROM tours t LEFT JOIN categories c ON c.id=t.category_id ${schedule.join} ${where}`;
+        const queryParams = [...schedule.params, ...params];
+        const order = manage ? catalogOrder.get('newest') : (catalogOrder.get(filters.sort) || catalogOrder.get('departure_asc'));
+        const departureFields = manage
+            ? "(SELECT MIN(s.departure_date) FROM tour_schedules s WHERE s.tour_id=t.id AND s.status='open' AND s.departure_date >= CURRENT_TIMESTAMP) AS next_departure_date"
+            : `s.id AS next_schedule_id, s.departure_date AS next_departure_date,
+                s.max_capacity-s.booked_seats AS next_available_seats,
+                CASE WHEN s.id IS NOT NULL THEN COALESCE(s.adult_price_override,t.base_price) END AS next_adult_price`;
         const offset = (filters.page - 1) * filters.limit;
-        const [counts] = await pool.query(`SELECT COUNT(*) AS total FROM tours t ${where}`, params);
+        const [counts] = await pool.query(`SELECT COUNT(*) AS total ${source}`, queryParams);
         const [rows] = await pool.query(`SELECT ${TOUR_PUBLIC_COLUMNS},c.name AS category_name,
             (SELECT i.image_url FROM tour_images i WHERE i.tour_id=t.id ORDER BY i.is_featured DESC,i.sort_order,i.id LIMIT 1) AS featured_image_url,
-            (SELECT MIN(s.departure_date) FROM tour_schedules s WHERE s.tour_id=t.id AND s.status='open' AND s.departure_date >= CURRENT_TIMESTAMP) AS next_departure_date
-            FROM tours t LEFT JOIN categories c ON c.id=t.category_id ${where}
-            ORDER BY t.created_at DESC,t.id DESC LIMIT ? OFFSET ?`, [...params, filters.limit, offset]);
+            ${departureFields}
+            ${source}
+            ORDER BY ${order} LIMIT ? OFFSET ?`, [...queryParams, filters.limit, offset]);
         const total = Number(counts[0].total);
         return { data: rows, meta: { page: filters.page, limit: filters.limit, total, totalPages: Math.ceil(total / filters.limit) } };
     },

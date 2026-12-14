@@ -2,6 +2,7 @@ const pool = require('../config/db');
 const Booking = require('./BookingModel');
 const { randomUUID } = require('node:crypto');
 const { getMailConfig } = require('../config/mail');
+const USER_NOTIFICATION = "type NOT LIKE 'mail.%' AND type NOT LIKE 'consultation.%'";
 
 /** Ghi thông báo và email outbox trong cùng transaction với thay đổi nghiệp vụ. */
 async function enqueue(connection, userId, event) {
@@ -39,9 +40,9 @@ const Notification = {
     }
   },
 
-  /** Outbox mail là dữ liệu nội bộ, luôn bị loại khỏi danh sách thông báo người dùng. */
+  /** Loại email outbox và hộp thư tư vấn khỏi danh sách/thống kê thông báo cá nhân. */
   async list(userId, filter) {
-    const where = "user_id=? AND type NOT LIKE 'mail.%'";
+    const where = `user_id=? AND ${USER_NOTIFICATION}`;
     const [[count], [rows]] = await Promise.all([
       pool.query(`SELECT COUNT(*) AS total,COALESCE(SUM(is_read=0),0) AS unread FROM notifications WHERE ${where}`, [userId]),
       pool.query(`SELECT id,type,title,message,link_url,is_read,created_at FROM notifications WHERE ${where} ORDER BY id DESC LIMIT ? OFFSET ?`, [userId, filter.limit, (filter.page - 1) * filter.limit])
@@ -53,10 +54,10 @@ const Notification = {
   /** Đánh dấu đọc chỉ trong tài khoản hiện tại, không nhận user_id từ client. */
   async markRead(userId, notificationId = null) {
     if (notificationId) {
-      const [rows] = await pool.query("SELECT id FROM notifications WHERE id=? AND user_id=? AND type NOT LIKE 'mail.%'", [notificationId, userId]);
+      const [rows] = await pool.query(`SELECT id FROM notifications WHERE id=? AND user_id=? AND ${USER_NOTIFICATION}`, [notificationId, userId]);
       if (!rows[0]) throw Booking.error(404, 'Không tìm thấy thông báo.');
     }
-    await pool.query(`UPDATE notifications SET is_read=1 WHERE user_id=? AND type NOT LIKE 'mail.%'${notificationId ? ' AND id=?' : ''}`, notificationId ? [userId, notificationId] : [userId]);
+    await pool.query(`UPDATE notifications SET is_read=1 WHERE user_id=? AND ${USER_NOTIFICATION}${notificationId ? ' AND id=?' : ''}`, notificationId ? [userId, notificationId] : [userId]);
     return { read: true };
   },
 

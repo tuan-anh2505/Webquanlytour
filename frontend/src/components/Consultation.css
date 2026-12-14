@@ -1,0 +1,35 @@
+.consultation-fields {
+  display: grid;
+  gap: 1rem;
+  min-inline-size: 0;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.consultation-fields > p,
+.consultation-fields > label {
+  margin: 0;
+}
+
+.consultation-fields > .button {
+  justify-self: start;
+}
+
+.consultation-fields .checkbox a {
+  text-decoration: underline;
+}
+
+.consultation-toolbar {
+  align-items: end;
+}
+
+.consultation-inbox {
+  display: grid;
+  gap: 1rem;
+}
+
+.consultation-message,
+.consultation-inbox dd {
+  overflow-wrap: anywhere;
+}

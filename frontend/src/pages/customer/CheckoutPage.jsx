@@ -41,6 +41,25 @@ function CheckoutForm({ booking, bookingPath, reload }) {
     && Number(booking.total_price) > 0
     && holdSeconds(booking.hold_expires_at, serverNow) > 0;
   const choosingNewMethod = method && method !== existingMethod?.id;
+  const vnpaySandbox = booking.payment_mode === 'vnpay-sandbox';
+
+  /** VNPAY hiển thị ngân hàng, thẻ và QR theo cấu hình merchant tại cổng. */
+  async function openVnpay() {
+    if (submitting.current || !checkoutAllowed || booking.payment_enabled === false) return;
+    submitting.current = true;
+    setState({ saving: true });
+    try {
+      const { data } = await api.post('/payments/vnpay' + bookingPath, {});
+      const checkout = new URL(data.checkout_url);
+      if (checkout.origin !== 'https://sandbox.vnpayment.vn' || checkout.pathname !== '/paymentv2/vpcpay.html') {
+        throw new Error('Đường dẫn cổng VNPAY không hợp lệ.');
+      }
+      window.location.assign(checkout.href);
+    } catch (error) {
+      setState({ error: error.message, refreshNeeded: error.status === 409 });
+      submitting.current = false;
+    }
+  }
 
   async function continueToPayment(event) {
     event.preventDefault();
@@ -69,6 +88,14 @@ function CheckoutForm({ booking, bookingPath, reload }) {
         <p>Đặt chỗ này không còn khoản thanh toán đang chờ xử lý. <Link className="text-button" to={bookingPath}>Xem trạng thái đặt chỗ</Link></p>
       ) : booking.payment_enabled === false ? (
         <p role="status">Thanh toán trực tuyến hiện chưa khả dụng.</p>
+      ) : vnpaySandbox ? (
+        <>
+          <h2>VNPAY Sandbox</h2>
+          <p>Chọn ngân hàng, thẻ hoặc QR sau khi chuyển sang cổng VNPAY.</p>
+          <p className="checkout-mode">Môi trường kiểm thử · Không thu tiền</p>
+          <button className="button" onClick={openVnpay} disabled={state.saving || state.refreshNeeded}>{state.saving ? 'Đang mở VNPAY…' : 'Tiếp tục đến VNPAY'}</button>
+          {state.refreshNeeded && <p><button type="button" className="text-button" onClick={reload}>Tải lại trạng thái đặt chỗ</button></p>}
+        </>
       ) : existingMethod && !changing ? (
         <>
           <h2>Tiếp tục giao dịch</h2>

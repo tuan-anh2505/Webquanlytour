@@ -10,6 +10,22 @@ function escape(value = '') { return String(value).replace(/[&<>"']/g, char => (
 function jsonLd(value) { return JSON.stringify(value).replace(/</g, '\\u003c'); }
 function siteUrl() { return getMailConfig().siteUrl; }
 
+const companyPages = new Map([
+  ['/gioi-thieu', 'Giới thiệu doanh nghiệp'], ['/lien-he', 'Liên hệ tư vấn'],
+  ['/dich-vu/combo', 'Tư vấn combo du lịch'], ['/dich-vu/visa', 'Tư vấn visa']
+]);
+const policySlugs = new Set(['dat-tour', 'hoan-huy', 'thanh-toan', 'dieu-khoan', 'bao-mat']);
+function managedPageSlug(route) {
+  if (route === '/uu-dai') return 'policy-uu-dai';
+  const match = /^\/chinh-sach\/([a-z-]+)$/.exec(route);
+  return match && policySlugs.has(match[1]) ? `policy-${match[1]}` : null;
+}
+function articlePath(slug) {
+  if (slug === 'policy-uu-dai') return '/uu-dai';
+  if (slug.startsWith('policy-') && policySlugs.has(slug.slice(7))) return '/chinh-sach/' + slug.slice(7);
+  return '/articles/' + encodeURIComponent(slug);
+}
+
 /** Hiển thị tiêu đề và đoạn văn trong cùng định dạng văn bản thuần với trang React. */
 function articleBody(content) {
   return String(content || '').trim().split(/\r?\n(?:[ \t]*\r?\n)+/).map(block => {
@@ -27,6 +43,7 @@ async function metadata(route) {
   const result = { title: name, description: company?.introduction?.slice(0, 300) || 'Khám phá tour du lịch, lịch khởi hành và hành trình phù hợp.', canonical: base + route, index: ['/', '/articles'].includes(route), content: '', data: { '@context': 'https://schema.org', '@type': 'WebSite', name, url: base } };
   const tourMatch = /^\/tours\/([a-zA-Z0-9_-]+)$/.exec(route);
   const articleMatch = /^\/articles\/([a-zA-Z0-9_-]+)$/.exec(route);
+  const managedSlug = managedPageSlug(route);
   if (tourMatch) {
     const tour = await Tour.publicDetail(tourMatch[1]);
     result.title = `${tour.meta_title || tour.title} | ${name}`;
@@ -36,11 +53,18 @@ async function metadata(route) {
     result.index = true;
     result.content = `<h1>${escape(tour.title)}</h1><p>${escape(tour.summary || '')}</p><p>${escape(tour.description || '')}</p>`;
     result.data = { '@context': 'https://schema.org', '@type': 'TouristTrip', name: tour.title, description: result.description, url: result.canonical };
-  } else if (articleMatch) {
-    const article = await Content.article(articleMatch[1]);
+  } else if (companyPages.has(route)) {
+    const title = companyPages.get(route);
+    result.title = `${title} | ${name}`;
+    result.index = true;
+    result.content = `<h1>${escape(title)}</h1>${route === '/gioi-thieu' ? `<p>${escape(company?.introduction || '')}</p>` : ''}`;
+  } else if (articleMatch || managedSlug) {
+    let article;
+    try { article = await Content.article(managedSlug || articleMatch[1]); }
+    catch (error) { if (managedSlug && error.status === 404) return result; throw error; }
     result.title = `${article.meta_title || article.title} | ${name}`;
     result.description = article.meta_description || article.summary || article.content.slice(0, 300);
-    result.canonical = `${base}/articles/${encodeURIComponent(article.slug)}`;
+    result.canonical = base + articlePath(article.slug);
     result.image = article.cover_image_url;
     result.index = true;
     result.content = `<article><h1>${escape(article.title)}</h1><p>${escape(article.summary || '')}</p>${articleBody(article.content)}</article>`;
@@ -64,7 +88,7 @@ async function sitemap() {
     pool.query("SELECT slug,updated_at FROM tours WHERE status='active' ORDER BY id LIMIT 20000"),
     pool.query("SELECT slug,updated_at FROM articles WHERE status='published' AND published_at<=CURRENT_TIMESTAMP ORDER BY id LIMIT 20000")
   ]);
-  const entries = [{ path: '/' }, { path: '/articles' }, ...tours.map(row => ({ path: '/tours/' + encodeURIComponent(row.slug), updated: row.updated_at })), ...articles.map(row => ({ path: '/articles/' + encodeURIComponent(row.slug), updated: row.updated_at }))];
+  const entries = [{ path: '/' }, { path: '/articles' }, ...[...companyPages.keys()].map(path => ({ path })), ...tours.map(row => ({ path: '/tours/' + encodeURIComponent(row.slug), updated: row.updated_at })), ...articles.map(row => ({ path: articlePath(row.slug), updated: row.updated_at }))];
   return `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${entries.map(entry => `<url><loc>${escape(siteUrl() + entry.path)}</loc>${entry.updated ? `<lastmod>${escape(String(entry.updated).slice(0, 10))}</lastmod>` : ''}</url>`).join('')}</urlset>`;
 }
 
@@ -83,7 +107,7 @@ function attach(app) {
     try {
       const template = await fs.readFile(path.join(dist, 'index.html'), 'utf8');
       const meta = await metadata(req.path);
-      const known = meta.index || ['/search','/image-credits'].includes(req.path) || /^\/(login|register|account|bookings|booking|payments|admin|operations|wishlist|notifications)(\/|$)/.test(req.path);
+      const known = meta.index || managedPageSlug(req.path) || ['/search','/image-credits'].includes(req.path) || /^\/(login|register|account|bookings|booking|payments|admin|operations|wishlist|notifications)(\/|$)/.test(req.path);
       res.status(known ? 200 : 404).type('html').send(render(template, meta));
     } catch (error) { next(error); }
   });

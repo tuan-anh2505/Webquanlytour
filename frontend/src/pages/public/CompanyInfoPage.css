@@ -1,0 +1,42 @@
+.company-info-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
+  gap: 1.5rem;
+  align-items: start;
+}
+
+.company-profile-logo {
+  display: block;
+  width: auto;
+  max-width: min(12rem, 100%);
+  height: auto;
+  max-height: 5rem;
+  margin-bottom: 1rem;
+  object-fit: contain;
+}
+
+.company-contact-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 1rem;
+  list-style: none;
+  padding: 0;
+}
+
+.company-contact-links a { text-decoration: underline; overflow-wrap: anywhere; }
+.company-contact-links:empty { display: none; }
+.company-policy-copy { line-height: 1.8; margin-bottom: 1.5rem; }
+.site-service-nav { display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; padding-block: 0.75rem; font-size: 0.9rem; }
+.site-service-nav a:hover { text-decoration: underline; }
+.site-footer .commercial-footer-links { display: grid; gap: 0.5rem; }
+.tour-sales-actions { display: grid; gap: 0.75rem; margin-top: 1rem; }
+.tour-party-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.5rem; }
+.tour-party-grid input { width: 100%; min-width: 0; }
+.tour-party-total { display: flex; align-items: baseline; justify-content: space-between; gap: 0.75rem; }
+.home-published-offer { margin-block: 2rem; }
+.home-published-offer-inner { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 1rem; }
+.home-published-offer-inner p { margin-bottom: 0; }
+
+@media (max-width: 800px) {
+  .company-info-grid { grid-template-columns: 1fr; }
+}

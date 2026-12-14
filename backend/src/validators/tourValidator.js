@@ -108,6 +108,19 @@ function listQuery(query, manage = false) {
     if (result.min_price !== undefined && result.max_price !== undefined && cents(result.min_price) > cents(result.max_price)) invalid('Giá tối thiểu không được lớn hơn giá tối đa.');
     for (const key of ['departure_from', 'departure_to']) if (query[key] !== undefined && query[key] !== '') result[key] = calendarDate(query[key], 'Ngày khởi hành');
     if (result.departure_from && result.departure_to && result.departure_from > result.departure_to) invalid('Khoảng ngày khởi hành không hợp lệ.');
+    if (!manage) {
+        if (query.departure_location !== undefined) result.departure_location = text(query.departure_location, 'Nơi khởi hành', 200, false, false);
+        if (query.category_slug !== undefined && query.category_slug !== '') result.category_slug = slug(query.category_slug, 150);
+        if (query.seats !== undefined && query.seats !== '') result.seats = integer(query.seats, 'Số chỗ', 1, 30);
+        for (const key of ['duration_min', 'duration_max']) {
+            if (query[key] !== undefined && query[key] !== '') result[key] = integer(query[key], 'Thời lượng tour', 1, 65535);
+        }
+        if (result.duration_min && result.duration_max && result.duration_min > result.duration_max) invalid('Thời lượng tối thiểu không được lớn hơn tối đa.');
+        if (query.sort !== undefined && query.sort !== '') {
+            if (!['newest', 'price_asc', 'price_desc', 'departure_asc'].includes(query.sort)) invalid('Cách sắp xếp không hợp lệ.');
+            result.sort = query.sort;
+        }
+    }
     if (manage && query.status !== undefined && query.status !== '') {
         if (!['draft', 'active', 'hidden'].includes(query.status)) invalid('Trạng thái tour không hợp lệ.');
         result.status = query.status;
@@ -219,4 +232,4 @@ function validateMergedSchedule(value) {
     if (Number(value.max_capacity) < Number(value.booked_seats || 0)) invalid('Số chỗ tối đa không được nhỏ hơn số chỗ đã đặt.');
 }
 
-module.exports = { id, listQuery, category, tour, image, itinerary, schedule, validateMergedTour, validateMergedSchedule, makeSlug, slug, imageUrl };
+module.exports = { id, listQuery, category, tour, image, itinerary, schedule, validateMergedTour, validateMergedSchedule, makeSlug, slug, imageUrl, dateTime, money };

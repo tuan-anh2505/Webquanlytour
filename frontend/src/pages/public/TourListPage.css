@@ -1,0 +1,51 @@
+/* Giữ điều hướng và bộ lọc danh mục rõ ràng trên cả màn hình nhỏ. */
+.tour-section {
+  scroll-margin-top: 6rem;
+}
+
+.catalog-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+
+.catalog-tabs a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
+  padding: .45rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 2rem;
+  background: #fff;
+  color: var(--ink);
+  font-weight: 650;
+}
+
+.catalog-tabs a[aria-current="page"] {
+  border-color: var(--teal);
+  background: var(--teal);
+  color: #fff;
+}
+
+.catalog-results {
+  align-items: end;
+  flex-wrap: wrap;
+  gap: .75rem;
+}
+
+.catalog-results .field {
+  width: min(100%, 14rem);
+  margin: 0;
+}
+
+.catalog-departure {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .35rem .75rem;
+  color: var(--teal);
+  font-size: .88rem;
+}
+
+.catalog-departure span {
+  font-weight: 650;
+}

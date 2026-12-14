@@ -28,6 +28,10 @@ import { NotificationsPage, WishlistPage, MyReviewsPage } from './pages/customer
 import { PagePrivacy } from './components/PagePrivacy';
 import { RevenuePage, AuditLogsPage, SystemPage } from './pages/admin/OperationsPages';
 import { ImageCreditsPage } from './pages/public/ImageCreditsPage';
+import { CompanyInfoPage, SitePolicyPage, TravelOffersPage, TravelServicePage } from './pages/public/CompanyInfoPage';
+import { CompanyPage } from './pages/admin/CompanyPage';
+import { ConsultationsPage } from './pages/admin/ConsultationsPage';
+import { PromotionsPage } from './pages/admin/PromotionsPage';
 
 /** Các trang đọc tour là public; chỉ bảo vệ tài khoản, đặt tour và khu vực quản trị. */
 export default function App() {
@@ -49,6 +53,9 @@ export default function App() {
       <Route element={<ProtectedRoute permission="reports.read" />}><Route path="reports" element={<RevenuePage />} /></Route>
       <Route element={<ProtectedRoute permission="logs.read" />}><Route path="audit-logs" element={<AuditLogsPage />} /></Route>
       <Route element={<ProtectedRoute permission="system.read" />}><Route path="system" element={<SystemPage />} /></Route>
+      <Route element={<ProtectedRoute permission="company.write" />}><Route path="company" element={<CompanyPage />} /></Route>
+      <Route element={<ProtectedRoute permission="consultations.read" />}><Route path="consultations" element={<ConsultationsPage />} /></Route>
+      <Route element={<ProtectedRoute permission="promotions.read" />}><Route path="promotions" element={<PromotionsPage />} /></Route>
       <Route path="users" element={<UsersPage />} />
     </Route></Route>
     <Route element={<MainLayout />}>
@@ -58,6 +65,12 @@ export default function App() {
     <Route path="image-credits" element={<ImageCreditsPage />} />
     <Route path="articles/:slug" element={<ArticleDetailPage />} />
     <Route path="search" element={<SearchPage />} />
+    <Route path="gioi-thieu" element={<CompanyInfoPage />} />
+    <Route path="lien-he" element={<CompanyInfoPage contact />} />
+    <Route path="dich-vu/combo" element={<TravelServicePage topic="combo" />} />
+    <Route path="dich-vu/visa" element={<TravelServicePage topic="visa" />} />
+    <Route path="chinh-sach/:slug" element={<SitePolicyPage />} />
+    <Route path="uu-dai" element={<TravelOffersPage />} />
     <Route path="login" element={<AuthPage />} />
     <Route path="register" element={<AuthPage register />} />
     <Route element={<ProtectedRoute />}>

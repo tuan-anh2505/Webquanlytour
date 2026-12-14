@@ -45,6 +45,15 @@ test('báo cáo giữ chính xác DECIMAL lớn, refund kỳ khác và mock đư
   const report = Report.summarize([{ day: '2026-11-01',tour_id: '1',title: 'Tour',gateway: 'bank',gross: '999999999999999.99',returned: '0.00' },{ day: '2026-11-02',tour_id: '1',title: 'Tour',gateway: 'bank',gross: '0.00',returned: '100.01' },{ day: '2026-11-02',tour_id: '2',title: 'Demo',gateway: 'mock',gross: '50.10',returned: '0.10' }],{},'all');
   assert.equal(report.totals.net,'999999999999899.98'); assert.equal(report.totals.mockNet,'50.00'); assert.equal(report.daily[1].net,'-100.01');
 });
+test('báo cáo không ghi doanh thu VNPAY Sandbox vào tiền thật', () => {
+  const rows = [
+    { day: '2026-11-01', tour_id: '1', title: 'Tour', gateway: 'bank', gross: '1000000.00', returned: '0.00' },
+    { day: '2026-11-01', tour_id: '1', title: 'Tour', gateway: 'vnpay-sandbox', gross: '2670000.00', returned: '50000.00' }
+  ];
+  const report = Report.summarize(rows, {}, 'all');
+  assert.equal(report.totals.net, '1000000.00');
+  assert.equal(report.totals.mockNet, '2620000.00');
+});
 test('CSV chống formula injection, dấu phẩy, xuống dòng và dấu nháy',() => {
   for (const value of ['=HYPERLINK("x")','+SUM(1,2)',' @foo','-1','\tx']) assert.ok(Report.csvCell(value).startsWith('"\''));
   assert.equal(Report.csvCell('Tên "tour", Việt Nam'),'"Tên ""tour"", Việt Nam"');

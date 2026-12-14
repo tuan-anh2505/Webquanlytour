@@ -1,4 +1,6 @@
 const BookingModel = require('../models/BookingModel');
+const Promotion = require('../models/PromotionModel');
+const pool = require('../config/db');
 const validate = require('../validators/bookingValidator');
 const MAX_MONEY = 999999999999n;
 
@@ -28,15 +30,45 @@ function pricePassengers(input, tour, schedule) {
     return { ...passenger, occupies_seat, unit_price: fromCents(price) };
   });
   if (total > MAX_MONEY) throw BookingModel.error(400, 'Tổng tiền vượt giới hạn hỗ trợ của một booking.');
-  return { passengers, seatCount, total: fromCents(total), free: total === 0n };
+  return { passengers, seatCount, total: fromCents(total) };
+}
+
+/** Tính phần giảm theo đơn vị tiền nhỏ nhất và giữ nguyên đơn giá hành khách. */
+function promotionPricing(subtotal, promotion) {
+  const amount = toCents(subtotal);
+  if (!promotion) return { subtotal, discount_amount: '0.00', total_price: subtotal, free: amount === 0n };
+  const discountByPercent = amount * BigInt(promotion.discount_percent) / 100n;
+  const cap = promotion.max_discount_amount == null ? amount : toCents(promotion.max_discount_amount);
+  const capped = discountByPercent < cap ? discountByPercent : cap;
+  // Giá nguyên đồng tiếp tục thanh toán nguyên đồng sau khi áp dụng phần trăm.
+  const discount = amount % 100n === 0n ? capped / 100n * 100n : capped;
+  if (!discount) throw BookingModel.error(409, 'Mã này không tạo khoản giảm cho giá trị đặt chỗ hiện tại.');
+  const due = amount - discount;
+  return { subtotal, discount_amount: fromCents(discount), total_price: fromCents(due), free: due === 0n };
+}
+
+/** Tính thử không giữ ghế hay lượt mã. Tạo đơn sẽ đọc lại dữ liệu dưới khóa. */
+async function quoteBooking(body) {
+  const input = validate.quote(body);
+  const [rows] = await pool.query(`SELECT t.base_price,t.child_price,t.infant_price,s.*,
+    DATE_FORMAT(CURRENT_TIMESTAMP, '%Y-%m-%d %H:%i:%s') AS now
+    FROM tour_schedules s JOIN tours t ON t.id=s.tour_id
+    WHERE s.id=? AND t.status='active' AND s.status='open' AND s.departure_date>CURRENT_TIMESTAMP`, [input.schedule_id]);
+  if (!rows[0]) throw BookingModel.error(409, 'Lịch khởi hành không còn mở để đặt tour.');
+  const schedule = rows[0];
+  const pricing = pricePassengers(input.passengers, schedule, schedule);
+  const promotion = await Promotion.available(input.promotion_code, schedule.now);
+  const { subtotal, discount_amount, total_price } = promotionPricing(pricing.total, promotion);
+  return { promotion_code: promotion.code, subtotal, discount_amount, total_price, currency: 'VND' };
 }
 
 /** Dựng payload chuẩn từ bản ghi cũ để cùng một khóa retry không thể tạo một đơn khác. */
-function canonicalRequest(booking, passengers) {
+function canonicalRequest(booking, passengers, promotionCode) {
   return JSON.stringify({
     schedule_id: String(booking.schedule_id), contact_name: booking.contact_name,
     contact_email: booking.contact_email, contact_phone: booking.contact_phone,
     customer_note: booking.customer_note ?? null,
+    promotion_code: promotionCode ?? null,
     passengers: passengers.map(item => ({
       full_name: item.full_name, passenger_type: item.passenger_type, date_of_birth: item.date_of_birth ?? null,
       gender: item.gender ?? null, document_type: item.document_type ?? null, document_number: item.document_number ?? null
@@ -54,7 +86,9 @@ async function verifyReplay(booking, customerId, input, connection = null) {
     const existing = await BookingModel.detail(booking.id, { customerId });
     passengers = existing.passengers;
   }
-  if (canonicalRequest(booking, passengers) !== canonicalRequest(input, input.passengers)) {
+  const promotionCode = booking.promotion_id ? (await Promotion.byId(booking.promotion_id, connection || pool)).code.toUpperCase() : null;
+  if (canonicalRequest(booking, passengers, promotionCode) !== canonicalRequest(input, input.passengers, input.promotion_code)
+    || (input.quoted_total != null && toCents(input.quoted_total) !== toCents(booking.total_price))) {
     throw BookingModel.error(409, 'Khóa yêu cầu đã được dùng với thông tin khác. Vui lòng tạo yêu cầu mới.');
   }
   return { id: String(booking.id), replay: true };
@@ -81,6 +115,7 @@ async function expireLocked(ctx) {
     ctx.schedule.departure_date <= ctx.now || ctx.schedule.status === 'cancelled';
   if (!due) return false;
   await BookingModel.releaseSeats(ctx);
+  await Promotion.release(ctx.connection, ctx.booking.promotion_id);
   await ctx.connection.query("UPDATE bookings SET status='expired',hold_expires_at=NULL WHERE id=? AND status='pending'", [ctx.booking.id]);
   await BookingModel.history(ctx, 'pending', 'expired', null, 'Hết hạn giữ chỗ hoặc lịch khởi hành không còn khả dụng.');
   ctx.booking.status = 'expired';
@@ -139,14 +174,26 @@ async function createBooking(customerId, body, requestKey) {
         if (Number(ctx.schedule.booked_seats) + pricing.seatCount > Number(ctx.schedule.max_capacity)) {
           return { error: BookingModel.error(409, 'Lịch khởi hành không còn đủ chỗ. Vui lòng chọn lịch khác.') };
         }
+        let promotion = null, amounts;
+        try {
+          if (input.promotion_code) promotion = await Promotion.available(input.promotion_code, ctx.now, ctx.connection, true);
+          amounts = promotionPricing(pricing.total, promotion);
+          if (input.quoted_total != null && toCents(input.quoted_total) !== toCents(amounts.total_price)) {
+            throw BookingModel.error(409, 'Giá áp dụng mã đã thay đổi. Vui lòng kiểm tra và áp dụng lại mã.');
+          }
+        } catch (cause) {
+          if (cause.status >= 400 && cause.status < 500) return { error: cause };
+          throw cause;
+        }
         const [reserved] = await ctx.connection.query("UPDATE tour_schedules SET booked_seats=booked_seats+? WHERE id=? AND status='open' AND booked_seats+?<=max_capacity", [pricing.seatCount, ctx.schedule.id, pricing.seatCount]);
         if (reserved.affectedRows !== 1) return { error: BookingModel.error(409, 'Số chỗ vừa thay đổi. Vui lòng thử lại.') };
-        const status = pricing.free ? 'confirmed' : 'pending';
-        const deadline = pricing.free ? null : holdDeadline(ctx.now, ctx.schedule.departure_date);
+        if (promotion) await Promotion.use(ctx.connection, promotion.id);
+        const status = amounts.free ? 'confirmed' : 'pending';
+        const deadline = amounts.free ? null : holdDeadline(ctx.now, ctx.schedule.departure_date);
         const [inserted] = await ctx.connection.query(`INSERT INTO bookings
-          (booking_code,customer_id,schedule_id,contact_name,contact_email,contact_phone,seat_count,subtotal,discount_amount,total_price,currency,status,hold_expires_at,confirmed_at,customer_note)
-          VALUES (?,?,?,?,?,?,?,?,0,?,'VND',?,?,?,?)`,
-          [code, customerId, input.schedule_id, input.contact_name, input.contact_email, input.contact_phone, pricing.seatCount, pricing.total, pricing.total, status, deadline, pricing.free ? ctx.now : null, input.customer_note]);
+          (booking_code,customer_id,schedule_id,contact_name,contact_email,contact_phone,seat_count,subtotal,total_price,currency,status,hold_expires_at,confirmed_at,customer_note,promotion_id,discount_amount)
+          VALUES (?,?,?,?,?,?,?,?,?,'VND',?,?,?,?,?,?)`,
+          [code, customerId, input.schedule_id, input.contact_name, input.contact_email, input.contact_phone, pricing.seatCount, amounts.subtotal, amounts.total_price, status, deadline, amounts.free ? ctx.now : null, input.customer_note, promotion?.id ?? null, amounts.discount_amount]);
         const bookingId = String(inserted.insertId);
         ctx.booking = { id: bookingId, status, seat_count: pricing.seatCount };
         for (const passenger of pricing.passengers) {
@@ -154,7 +201,7 @@ async function createBooking(customerId, body, requestKey) {
             (booking_id,full_name,passenger_type,date_of_birth,gender,document_type,document_number,occupies_seat,unit_price) VALUES (?,?,?,?,?,?,?,?,?)`,
             [bookingId, passenger.full_name, passenger.passenger_type, passenger.date_of_birth, passenger.gender, passenger.document_type, passenger.document_number, passenger.occupies_seat, passenger.unit_price]);
         }
-        await BookingModel.history(ctx, null, status, customerId, pricing.free ? 'Booking không thu phí được xác nhận.' : 'Đã tạo booking và giữ chỗ tạm thời.');
+        await BookingModel.history(ctx, null, status, customerId, amounts.free ? 'Booking không thu phí được xác nhận.' : 'Đã tạo booking và giữ chỗ tạm thời.');
         return { id: bookingId, replay: false };
       });
     } catch (cause) {
@@ -181,6 +228,7 @@ async function cancelBooking(bookingId, { customerId = null, actorId = null, ope
     const oldStatus = ctx.booking.status;
     const note = validate.cancellation({ reason });
     await BookingModel.releaseSeats(ctx);
+    if (oldStatus === 'pending') await Promotion.release(ctx.connection, ctx.booking.promotion_id);
     await ctx.connection.query("UPDATE bookings SET status='cancelled',cancelled_at=?,cancellation_reason=?,hold_expires_at=NULL WHERE id=?", [ctx.now, note, ctx.booking.id]);
     await BookingModel.history(ctx, oldStatus, 'cancelled', actorId || customerId, note);
     ctx.booking.status = 'cancelled';
@@ -216,7 +264,6 @@ async function getBooking(bookingId, options) {
 async function expireDueBookings({ limit = 100 } = {}) {
   const bounded = Math.min(1000, Math.max(1, Number.isSafeInteger(limit) ? limit : 100));
   // Pool chỉ được dùng để tra ứng viên; mọi thay đổi đi qua withLockedBooking.
-  const pool = require('../config/db');
   const [rows] = await pool.query(`SELECT b.id FROM bookings b JOIN tour_schedules s ON s.id=b.schedule_id
     WHERE b.status='pending' AND (b.hold_expires_at<=CURRENT_TIMESTAMP OR s.departure_date<=CURRENT_TIMESTAMP OR s.status='cancelled') ORDER BY b.id LIMIT ?`, [bounded]);
   let expired = 0, failed = 0;
@@ -232,4 +279,4 @@ async function expireDueBookings({ limit = 100 } = {}) {
   return { expired, checked: rows.length, failed, failureCodes: [...failureCodes] };
 }
 
-module.exports = { createBooking, cancelBooking, confirmBooking, getBooking, expireDueBookings, expireLocked, confirmLocked, toCents, fromCents, pricePassengers };
+module.exports = { createBooking, quoteBooking, cancelBooking, confirmBooking, getBooking, expireDueBookings, expireLocked, confirmLocked, toCents, fromCents, pricePassengers };

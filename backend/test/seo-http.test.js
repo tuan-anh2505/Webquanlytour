@@ -38,6 +38,27 @@ test('trang riêng được noindex và không có nội dung booking trong HTML
   assert.match(html, /<div id="root"><\/div>/);
 });
 
+test('liên hệ và các trang hỗ trợ mở được trực tiếp từ đường dẫn công khai', async t => {
+  fixture(t);
+  t.mock.method(Content, 'article', async () => { throw Object.assign(new Error('Chưa xuất bản'), { status: 404 }); });
+  for (const route of ['/lien-he', '/gioi-thieu', '/dich-vu/combo', '/dich-vu/visa', '/chinh-sach/bao-mat', '/uu-dai']) {
+    const res = await fetch(base + route);
+    assert.equal(res.status, 200, route);
+    assert.match(res.headers.get('content-type'), /text\/html/);
+  }
+  assert.equal((await fetch(base + '/chinh-sach/khong-ton-tai')).status, 404);
+});
+
+test('bài ưu đãi đã xuất bản dùng canonical công khai nhất quán', async t => {
+  fixture(t);
+  t.mock.method(Content, 'article', async (slug) => ({ slug, title: 'Ưu đãi hành trình', summary: null, content: 'Nội dung ưu đãi', author_name: 'Biên tập' }));
+  for (const path of ['/uu-dai', '/articles/policy-uu-dai']) {
+    const html = await (await fetch(base + path)).text();
+    assert.match(html, /rel="canonical" href="https:\/\/tour\.example\/uu-dai"/);
+    assert.match(html, /Nội dung ưu đãi/);
+  }
+});
+
 test('API không tồn tại vẫn trả JSON404, không bị SPA nuốt thành HTML200', async () => {
   const res = await fetch(base + '/api/unknown-endpoint');
   assert.equal(res.status, 404); assert.match(res.headers.get('content-type'), /application\/json/);
