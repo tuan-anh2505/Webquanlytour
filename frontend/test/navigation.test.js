@@ -1,12 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { safeReturnTo, bookingPath, safeOperationsReturnTo } from '../src/services/navigation.js';
+import { safeReturnTo, bookingPath, safeOperationsReturnTo, readResetToken } from '../src/services/navigation.js';
 import { operationsLoginPath } from '../src/services/portalConfig.js';
 import { initialPassengerTypes } from '../src/services/booking.js';
 
 test('đường dẫn tiếp tục chỉ chấp nhận trang nội bộ an toàn', () => {
   for (const value of ['https://example.com', '//example.com', '/\\example.com', '/login?next=/', '/register', '/\nexample.com', null]) assert.equal(safeReturnTo(value), '/account');
   assert.equal(safeReturnTo('/booking/start?tour=1&schedule=2'), '/booking/start?tour=1&schedule=2');
+});
+
+test('mã đặt lại chỉ lấy từ fragment, không nhận ký tự lạ hoặc mã trùng', () => {
+  assert.equal(readResetToken('#token=header.body.signature-_'), 'header.body.signature-_');
+  for (const value of [null, '?token=fixture', '#token=', '#token=a&token=b', '#token=abc%0A', '#token=abc%2Fdef', '#token=' + 'a'.repeat(2049)]) {
+    assert.equal(readResetToken(value), '');
+  }
+  assert.equal(safeReturnTo('/reset-password#token=fixture'), '/account');
+  assert.equal(safeReturnTo('/FORGOT-PASSWORD/'), '/account');
 });
 
 test('giữ tour và lịch khởi hành sau đăng nhập mà không mất BIGINT', () => {

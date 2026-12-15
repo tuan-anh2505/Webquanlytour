@@ -11,11 +11,15 @@ function escape(value) { return String(value).replace(/[&<>"']/g, character => (
 async function deliver(job) {
   const config = getMailConfig();
   if (config.mode === 'disabled') throw Object.assign(new Error('Email disabled'), { code: 'EMAIL_DISABLED' });
-  const { to, subject, text, link, notificationId } = job.payload;
+  const passwordReset = job.payload.purpose === 'password-reset';
+  const content = passwordReset ? await require('./passwordResetService').prepareMail(job) : job.payload;
+  if (!content) throw Object.assign(new Error('Reset link unavailable'), { code: 'RESET_LINK_UNAVAILABLE', retryable: false });
+  const { to, subject, text, link, notificationId } = content;
   if (typeof to !== 'string' || /[\r\n]/.test(to) || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to) || !/^[1-9]\d{0,19}$/.test(String(notificationId)) || typeof text !== 'string' || typeof subject !== 'string' || /[\r\n]/.test(subject)) throw Object.assign(new Error('Invalid email job'), { code: 'INVALID_MAIL' });
   const url = link?.startsWith('/') && !link.startsWith('//') ? config.siteUrl + link : null;
   const host = new URL(config.siteUrl).hostname;
-  const message = { from: config.from, to, subject, messageId: `<notification-${notificationId}@${host}>`, text: text + (url ? `\n\n${url}` : ''), html: `<p>${escape(text).replace(/\n/g, '<br>')}</p>${url ? `<p><a href="${escape(url)}">Xem thông tin trên website</a></p>` : ''}` };
+  const linkLabel = passwordReset ? 'Đặt mật khẩu mới' : 'Xem thông tin trên website';
+  const message = { from: config.from, to, subject, messageId: `<notification-${notificationId}@${host}>`, text: text + (url ? `\n\n${url}` : ''), html: `<p>${escape(text).replace(/\n/g, '<br>')}</p>${url ? `<p><a href="${escape(url)}">${linkLabel}</a></p>` : ''}` };
   if (config.mode === 'file') {
     await fs.mkdir(config.directory, { recursive: true });
     try { await fs.writeFile(path.join(config.directory, `${notificationId}.json`), JSON.stringify({ ...message, preview: true }, null, 2), { flag: 'wx', mode: 0o600 }); }
@@ -36,7 +40,7 @@ async function flush({ limit = 10, send = deliver, shouldStop = () => false } = 
     const job = await Notification.claimMail();
     if (!job) break;
     try { const result = await send(job); job.payload.deliveryMode = result?.mode; await Notification.finishMail(job); sent++; }
-    catch (error) { await Notification.finishMail(job, error.code || 'DELIVERY_FAILED'); failed++; }
+    catch (error) { await Notification.finishMail(job, error.code || 'DELIVERY_FAILED', { retryable: error.retryable !== false }); failed++; }
   }
   return { sent, failed };
 }

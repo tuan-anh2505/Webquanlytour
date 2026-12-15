@@ -38,6 +38,17 @@ test('trang riêng được noindex và không có nội dung booking trong HTML
   assert.match(html, /<div id="root"><\/div>/);
 });
 
+test('mở trực tiếp các trang khôi phục mật khẩu khi Express phục vụ React', async t => {
+  fixture(t);
+  const forgot = await fetch(base + '/forgot-password');
+  const reset = await fetch(base + '/reset-password');
+  assert.equal(forgot.status, 200);
+  assert.equal(reset.status, 200);
+  assert.equal(reset.headers.get('referrer-policy'), 'no-referrer');
+  assert.match(await forgot.text(), /noindex,nofollow/);
+  assert.match(await reset.text(), /noindex,nofollow/);
+});
+
 test('liên hệ và các trang hỗ trợ mở được trực tiếp từ đường dẫn công khai', async t => {
   fixture(t);
   t.mock.method(Content, 'article', async () => { throw Object.assign(new Error('Chưa xuất bản'), { status: 404 }); });

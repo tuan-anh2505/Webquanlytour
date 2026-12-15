@@ -2,7 +2,7 @@ const pool = require('../config/db');
 const Booking = require('./BookingModel');
 const { randomUUID } = require('node:crypto');
 const { getMailConfig } = require('../config/mail');
-const USER_NOTIFICATION = "type NOT LIKE 'mail.%' AND type NOT LIKE 'consultation.%'";
+const USER_NOTIFICATION = "type NOT LIKE 'mail.%' AND type NOT LIKE 'consultation.%' AND type <> 'auth.password-reset'";
 
 /** Ghi thông báo và email outbox trong cùng transaction với thay đổi nghiệp vụ. */
 async function enqueue(connection, userId, event) {
@@ -24,6 +24,15 @@ async function enqueue(connection, userId, event) {
 const Notification = {
   enqueue,
 
+  /** Hàng đợi chỉ giữ thông tin để tạo khôi phục khi gửi, không lưu liên kết hoặc email. */
+  async queuePasswordReset(account, { credentialVersion, expiresAt }) {
+    const payload = JSON.stringify({ purpose: 'password-reset', credentialVersion, expiresAt, attempts: 0 });
+    await pool.query(`INSERT INTO notifications (user_id,type,title,message)
+      SELECT id,'mail.pending',?,? FROM users
+      WHERE id=? AND role='customer' AND status='active' AND BINARY password_hash=BINARY ?`,
+    ['Đặt lại mật khẩu', payload, account.id, account.password_hash]);
+  },
+
   /** Hook trạng thái booking: không ghi lại một sự kiện đã xử lý, không chứa giấy tờ/mật khẩu. */
   async bookingEvent(ctx, status) {
     const labels = { pending: 'Đã tạo booking và giữ chỗ', confirmed: 'Booking đã được xác nhận', cancelled: 'Booking đã được hủy', expired: 'Booking đã hết hạn giữ chỗ', completed: 'Hành trình đã hoàn thành' };
@@ -40,7 +49,7 @@ const Notification = {
     }
   },
 
-  /** Loại email outbox và hộp thư tư vấn khỏi danh sách/thống kê thông báo cá nhân. */
+  /** Loại hàng đợi và sự kiện xác thực nội bộ khỏi thông báo cá nhân. */
   async list(userId, filter) {
     const where = `user_id=? AND ${USER_NOTIFICATION}`;
     const [[count], [rows]] = await Promise.all([
@@ -75,15 +84,20 @@ const Notification = {
       payload.claimToken = randomUUID();
       const claim = JSON.stringify(payload);
       await connection.query("UPDATE notifications SET type='mail.sending',message=?,created_at=CURRENT_TIMESTAMP WHERE id=?", [claim, rows[0].id]);
-      return { id: rows[0].id, payload, claim };
+      return { id: rows[0].id, userId: rows[0].user_id, payload, claim };
     });
   },
 
   /** Hoàn tất đúng lease; lỗi tạm được retry tối đa 3 lần với khoảng lùi hữu hạn. */
-  async finishMail(job, code = null) {
-    const retry = code && job.payload.attempts < 3;
+  async finishMail(job, code = null, { retryable = true } = {}) {
+    const retry = code && retryable && job.payload.attempts < 3;
     const type = code ? retry ? 'mail.pending' : 'mail.failed' : 'mail.sent';
     const payload = { ...job.payload, errorCode: code || null };
+    if (!retry && payload.purpose === 'password-reset') {
+      delete payload.credentialVersion;
+      delete payload.expiresAt;
+      delete payload.claimToken;
+    }
     const delay = retry ? job.payload.attempts * 60 : 0;
     await pool.query("UPDATE notifications SET type=?,message=?,created_at=DATE_ADD(CURRENT_TIMESTAMP,INTERVAL ? SECOND) WHERE id=? AND type='mail.sending' AND message=?", [type, JSON.stringify(payload), delay, job.id, job.claim]);
   },

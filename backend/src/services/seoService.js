@@ -94,7 +94,7 @@ async function sitemap() {
 
 /** SEO endpoints luôn có; phục vụ HTML từ dist khi chủ động bật SERVE_FRONTEND. */
 function attach(app) {
-  app.get('/robots.txt', (req, res) => res.type('text/plain').send(`User-agent: *\nDisallow: /api/\nDisallow: /admin\nDisallow: /account\nDisallow: /bookings\nDisallow: /booking/\nDisallow: /payments/\nSitemap: ${siteUrl()}/sitemap.xml\n`));
+  app.get('/robots.txt', (req, res) => res.type('text/plain').send(`User-agent: *\nDisallow: /api/\nDisallow: /admin\nDisallow: /account\nDisallow: /bookings\nDisallow: /booking/\nDisallow: /payments/\nDisallow: /reset-password\nSitemap: ${siteUrl()}/sitemap.xml\n`));
   app.get('/sitemap.xml', async (req, res) => res.type('application/xml').send(await sitemap()));
   app.get('/api/site-config', (req, res) => res.json({ data: { site_url: siteUrl() } }));
   if (process.env.SERVE_FRONTEND !== 'true') return;
@@ -107,7 +107,8 @@ function attach(app) {
     try {
       const template = await fs.readFile(path.join(dist, 'index.html'), 'utf8');
       const meta = await metadata(req.path);
-      const known = meta.index || managedPageSlug(req.path) || ['/search','/image-credits'].includes(req.path) || /^\/(login|register|account|bookings|booking|payments|admin|operations|wishlist|notifications)(\/|$)/.test(req.path);
+      const known = meta.index || managedPageSlug(req.path) || ['/search','/image-credits'].includes(req.path) || /^\/(login|register|forgot-password|reset-password|account|bookings|booking|payments|admin|operations|wishlist|notifications)(\/|$)/.test(req.path);
+      if (req.path === '/reset-password') res.set('Referrer-Policy', 'no-referrer');
       res.status(known ? 200 : 404).type('html').send(render(template, meta));
     } catch (error) { next(error); }
   });

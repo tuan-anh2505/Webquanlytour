@@ -39,7 +39,19 @@ test('email disabled vẫn lưu thông báo in-app, không tạo mail outbox', a
   assert.equal(writes, 1);
 });
 
-test('notification list/read loại email và yêu cầu tư vấn nội bộ, scope user trước cập nhật', async t => {
+test('hàng đợi khôi phục chỉ lưu metadata và kiểm tra đúng bản mật khẩu của Customer', async t => {
+  const write = t.mock.method(pool, 'query', async () => [{ affectedRows: 1 }]);
+  await Notification.queuePasswordReset({ id: '3', password_hash: 'verified-hash' }, { credentialVersion: 'bound-version', expiresAt: 1770000000 });
+  assert.equal(write.mock.callCount(), 1);
+  const [sql, params] = write.mock.calls[0].arguments;
+  assert.match(sql, /SELECT id,'mail.pending'/);
+  assert.match(sql, /role='customer' AND status='active'/);
+  assert.match(sql, /BINARY password_hash=BINARY \?/);
+  assert.deepEqual(params.slice(2), ['3', 'verified-hash']);
+  assert.deepEqual(JSON.parse(params[1]), { purpose: 'password-reset', credentialVersion: 'bound-version', expiresAt: 1770000000, attempts: 0 });
+});
+
+test('notification list/read loại email và sự kiện nội bộ, scope user trước cập nhật', async t => {
   const calls = [];
   t.mock.method(pool, 'query', async (sql, params) => { calls.push({ sql, params }); return sql.includes('COUNT(*)') ? [[{ total: 0, unread: 0 }]] : [[]]; });
   await Notification.list('3', { page: 1, limit: 20 });
@@ -47,18 +59,20 @@ test('notification list/read loại email và yêu cầu tư vấn nội bộ, s
   await Notification.markRead('3');
   assert.ok(calls.every(call => call.sql.includes("type NOT LIKE 'mail.%'")));
   assert.ok(calls.every(call => call.sql.includes("type NOT LIKE 'consultation.%'")));
+  assert.ok(calls.every(call => call.sql.includes("type <> 'auth.password-reset'")));
   assert.deepEqual(calls[2].params, ['99', '3']);
 });
 
 test('claim email có khóa SKIP LOCKED và token lease riêng', async t => {
   let sqlText, claimed;
   t.mock.method(Booking, 'transaction', async work => work({ query: async (sql, params) => {
-    if (sql.startsWith('SELECT')) { sqlText = sql; return [[{ id: '8', message: JSON.stringify({ notificationId: '7', attempts: 0 }) }]]; }
+    if (sql.startsWith('SELECT')) { sqlText = sql; return [[{ id: '8', user_id: '3', message: JSON.stringify({ notificationId: '7', attempts: 0 }) }]]; }
     claimed = JSON.parse(params[0]); return [{ affectedRows: 1 }];
   } }));
   const job = await Notification.claimMail();
   assert.match(sqlText, /FOR UPDATE SKIP LOCKED/);
   assert.equal(claimed.attempts, 1);
+  assert.equal(job.userId, '3');
   assert.match(job.payload.claimToken, /^[\da-f-]{36}$/);
 });
 
@@ -69,6 +83,16 @@ test('finish email chỉ áp dụng đúng lease, retry hữu hạn và không l
   await Notification.finishMail({ id: '8', claim: 'lease', payload: { attempts: 3 } }, 'EAUTH');
   assert.equal(calls[0].params[0], 'mail.pending'); assert.equal(calls[1].params[0], 'mail.failed');
   assert.match(calls[0].sql, /AND message=\?/); assert.equal(calls[0].params[4], 'lease');
+});
+
+test('payload khôi phục hết hạn được dừng ngay và bỏ metadata xác thực', async t => {
+  const write = t.mock.method(pool, 'query', async () => [{ affectedRows: 1 }]);
+  const job = { id: '8', claim: 'lease', payload: { purpose: 'password-reset', credentialVersion: 'private', expiresAt: 1770000000, claimToken: 'private-lease', attempts: 1 } };
+  await Notification.finishMail(job, 'RESET_LINK_UNAVAILABLE', { retryable: false });
+  const [,params] = write.mock.calls[0].arguments;
+  assert.equal(params[0], 'mail.failed');
+  assert.equal(params[2], 0);
+  assert.deepEqual(JSON.parse(params[1]), { purpose: 'password-reset', attempts: 1, errorCode: 'RESET_LINK_UNAVAILABLE' });
 });
 
 test('file preview escape HTML và không cho notificationId thành đường dẫn tùy ý', async t => {
@@ -87,6 +111,24 @@ test('SMTP không tắt xác minh TLS và không truy cập tệp/URL từ nội
   await mail.deliver({ payload: { notificationId: '9', to: 'qa@example.invalid', subject: 'T', text: 'Nội dung' } });
   assert.equal(config.disableFileAccess, true); assert.equal(config.disableUrlAccess, true);
   assert.ok(config.secure || config.requireTLS); assert.equal(message.to, 'qa@example.invalid');
+});
+
+test('email khôi phục dùng liên kết trong fragment, không lưu nội dung vào job', async t => {
+  mode(t, 'file');
+  const reset = require('../src/services/passwordResetService');
+  const job = { id: '9', userId: '3', payload: { purpose: 'password-reset', attempts: 1, credentialVersion: 'test-version' }, claim: 'lease' };
+  t.mock.method(reset, 'prepareMail', async candidate => {
+    assert.equal(candidate, job);
+    return { notificationId: '9', to: 'qa@example.invalid', subject: 'Đặt lại mật khẩu', text: 'Mở liên kết', link: '/reset-password#token=test-fragment' };
+  });
+  let written;
+  t.mock.method(fs, 'mkdir', async () => {});
+  t.mock.method(fs, 'writeFile', async (file, text) => { written = JSON.parse(text); });
+  await mail.deliver(job);
+  assert.match(written.text, /\/reset-password#token=test-fragment$/);
+  assert.match(written.html, /Đặt mật khẩu mới/);
+  assert.equal(job.payload.link, undefined);
+  assert.equal(job.payload.to, undefined);
 });
 
 test('flush lỗi gửi không làm mất job, tiếp tục các mail khác và không giữ transaction khi gửi', async t => {

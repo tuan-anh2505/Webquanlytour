@@ -35,6 +35,13 @@ Mở [giao diện local](http://localhost:5173). Vite chuyển `/api` đến bac
 
 Cổng khách dùng `/login` và `/register`. Cổng vận hành mặc định ở `/operations/sign-in`, sử dụng JWT riêng và kiểm tra IP/CIDR. Khi chưa có Admin đang hoạt động, chạy `npm.cmd run create-admin` từ `backend`. Chương trình hỏi mật khẩu qua terminal. [Cấu hình cổng vận hành](docs/BAO_MAT_DANG_NHAP.md)
 
+### Khôi phục mật khẩu Customer
+
+Tại trang đăng nhập, chọn **Quên mật khẩu?** và nhập email đã đăng ký. Email khôi phục chứa liên kết có hiệu lực 30 phút. Mở liên kết để xác nhận yêu cầu, nhập mật khẩu mới và lưu. Sau khi lưu thành công, hệ thống thu hồi các phiên Customer cũ và chuyển về đăng nhập. Các liên kết tạo trước lần đổi mật khẩu cũng hết hiệu lực.
+
+- Local với `EMAIL_MODE=file` lưu thư xem trước trong `.artifacts/mail`. Mở tệp JSON có tiêu đề **Đặt lại mật khẩu Webquanlytour** và mở liên kết trong nội dung. Worker kiểm tra hàng đợi theo `MAIL_INTERVAL_MS`, mặc định khoảng 15 giây.
+- Để gửi vào hộp thư thật, cấu hình `EMAIL_MODE=smtp`, `MAIL_FROM`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE` và thông tin xác thực nếu máy chủ yêu cầu. Đặt `SITE_URL` đúng origin của frontend để liên kết mở đúng trang. Môi trường production dùng origin HTTPS cho khôi phục.
+
 ### Hồ sơ tự điền khi đặt tour
 
 Customer có thể lưu số điện thoại, ngày sinh, giới tính, loại và số giấy tờ tại `/account`. Khi mở đơn mới, hệ thống điền số điện thoại liên hệ và dùng hồ sơ cho hành khách người lớn đầu tiên. Khách vẫn sửa được các trường hoặc bỏ thông tin tự điền khi đặt cho người khác. Chỉnh trực tiếp trên biểu mẫu chỉ áp dụng cho đơn đó.

@@ -5,6 +5,7 @@ import { ProtectedRoute } from './routes/ProtectedRoute';
 import { TourListPage } from './pages/public/TourListPage';
 import { TourDetailPage } from './pages/public/TourDetailPage';
 import { AuthPage } from './pages/public/AuthPage';
+import { ForgotPasswordPage, ResetPasswordPage } from './pages/public/PasswordRecoveryPage';
 import { AccountPage } from './pages/customer/AccountPage';
 import { BookingStartPage } from './pages/customer/BookingStartPage';
 import { BookingsPage } from './pages/customer/BookingsPage';
@@ -73,6 +74,8 @@ export default function App() {
     <Route path="uu-dai" element={<TravelOffersPage />} />
     <Route path="login" element={<AuthPage />} />
     <Route path="register" element={<AuthPage register />} />
+    <Route path="forgot-password" element={<ForgotPasswordPage />} />
+    <Route path="reset-password" element={<ResetPasswordPage />} />
     <Route element={<ProtectedRoute />}>
       <Route path="bookings/:id/checkout" element={<CheckoutPage />} />
       <Route path="account" element={<AccountPage />} /><Route path="booking/start" element={<BookingStartPage />} /><Route path="bookings" element={<BookingsPage />} /><Route path="bookings/:id" element={<BookingDetailPage />} /><Route path="payments/:reference" element={<PaymentPage />} /><Route path="wishlist" element={<WishlistPage />} /><Route path="notifications" element={<NotificationsPage />} /><Route path="account/reviews" element={<MyReviewsPage />} />

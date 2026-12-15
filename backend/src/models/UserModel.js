@@ -1,5 +1,6 @@
 const pool = require('../config/db');
 const { sampleCustomerEmails, customerEmailPlaceholders } = require('../config/sampleData');
+const { customerSessionVersion } = require('../config/customerSession');
 
 // Danh sách cột an toàn dùng cho mọi API; password_hash chỉ được đọc khi đăng nhập.
 const SAFE_COLUMNS = 'id, email, full_name, phone, role, status, email_verified_at, last_login_at, created_at, updated_at';
@@ -26,10 +27,33 @@ const User = {
         return result.insertId;
     },
 
-    /** Đọc hồ sơ không có hash mật khẩu, dùng khi kiểm tra JWT và trả dữ liệu API. */
-    async findById(id) {
-        const [rows] = await pool.query(`SELECT ${SAFE_COLUMNS} FROM users WHERE id = ? LIMIT 1`, [id]);
+    /** Hồ sơ công khai an toàn. Với phiên Customer, so sánh trạng thái mật khẩu bên trong model. */
+    async findById(id, credentialVersion) {
+        const versioned = typeof credentialVersion === 'string';
+        const legacyGuard = credentialVersion === null ? ` AND NOT EXISTS (
+            SELECT 1 FROM notifications WHERE user_id = users.id AND type = 'auth.password-reset'
+        )` : '';
+        const [rows] = await pool.query(`SELECT ${SAFE_COLUMNS}${versioned ? ', password_hash' : ''}
+            FROM users WHERE id = ?${legacyGuard} LIMIT 1`, [id]);
+        const user = rows[0];
+        if (!user || !versioned) return user;
+        const { password_hash, ...profile } = user;
+        return customerSessionVersion(password_hash) === credentialVersion ? profile : undefined;
+    },
+
+    /** Chỉ service khôi phục mật khẩu được đọc các dữ liệu này. */
+    async findResetAccount(id) {
+        const [rows] = await pool.query("SELECT id, email, password_hash FROM users WHERE id = ? AND role = 'customer' AND status = 'active' LIMIT 1", [id]);
         return rows[0];
+    },
+
+    /** Chỉ đổi mật khẩu nếu hash chưa đổi và liên kết vẫn còn hạn theo MySQL. */
+    async replaceCustomerPassword(connection, account, newHash, expiresAt) {
+        const [result] = await connection.query(`UPDATE users SET password_hash = ?
+            WHERE id = ? AND role = 'customer' AND status = 'active'
+              AND BINARY password_hash = BINARY ? AND UNIX_TIMESTAMP() < ?`,
+            [newHash, account.id, account.password_hash, expiresAt]);
+        return result.affectedRows === 1;
     },
 
     /** Đọc quyền được Admin cấp; middleware chỉ áp dụng danh sách này cho Staff. */

@@ -4,11 +4,13 @@ const User = require('../models/UserModel');
 const validate = require('../validators/authValidator');
 const { passengerDetails } = require('../validators/bookingValidator');
 const { getPortalConfig } = require('../config/authPortal');
+const { customerSessionVersion } = require('../config/customerSession');
 
 /** Tạo token có phạm vi cổng rõ ràng; quyền thực vẫn được đọc lại từ DB mỗi request. */
-function createToken(user, portal = 'customer') {
+function createToken(user, portal, passwordHash) {
     const config = getPortalConfig(portal);
-    return jwt.sign({ portal }, config.secret, {
+    const payload = portal === 'customer' ? { portal, credential: customerSessionVersion(passwordHash) } : { portal };
+    return jwt.sign(payload, config.secret, {
         algorithm: 'HS256', subject: String(user.id), issuer: config.issuer,
         audience: config.audience, expiresIn: config.expiresIn
     });
@@ -35,7 +37,7 @@ async function register(req, res) {
     data.password_hash = await bcrypt.hash(password, 12);
     const id = await User.create({ ...data, role: 'customer' });
     const user = await publicUser(id);
-    res.status(201).json({ data: { user, token: createToken(user) } });
+    res.status(201).json({ data: { user, token: createToken(user, 'customer', data.password_hash) } });
 }
 
 /**
@@ -62,7 +64,7 @@ async function loginForPortal(req, res, portal) {
     }
     await User.touchLogin(account.id);
     if (portal === 'operations') { req.user = user; req.auth = { portal, subject: String(user.id) }; }
-    res.json({ data: { user, token: createToken(user, portal) } });
+    res.json({ data: { user, token: createToken(user, portal, account.password_hash) } });
 }
 
 /** Cổng đăng nhập công khai chỉ chấp nhận Customer, không gợi ý đường dẫn quản trị. */

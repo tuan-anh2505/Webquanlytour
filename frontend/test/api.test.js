@@ -29,6 +29,22 @@ test('API khách và API quản trị không gửi lẫn token', async () => {
   assert.deepEqual(calls.map(call => call.options.headers.Authorization), ['Bearer customer-token', 'Bearer ops-token', 'Bearer ops-token', 'Bearer customer-token']);
 });
 
+test('xác minh mã khôi phục trong body và không gửi hay làm hết hạn phiên đăng nhập', async () => {
+  saveToken('customer-token'); saveToken('ops-token', 'operations');
+  global.fetch = async (url, options) => {
+    calls.push({ url, options });
+    return { ok: false, status: 401, json: async () => ({ message: 'Liên kết không hợp lệ.' }) };
+  };
+  const body = { token: 'fixture.restore.token' };
+  await assert.rejects(customerApi.post('/auth/reset-password/verify', body, { withSession: false }), { status: 401 });
+  assert.equal(calls[0].url, '/api/auth/reset-password/verify');
+  assert.equal(calls[0].options.headers.Authorization, undefined);
+  assert.deepEqual(JSON.parse(calls[0].options.body), body);
+  assert.deepEqual(events, []);
+  assert.equal(getToken(), 'customer-token');
+  assert.equal(getToken('operations'), 'ops-token');
+});
+
 test('thiếu token vận hành không fallback sang token Customer', async () => {
   saveToken('customer-token');
   await api.get('/manage/users');

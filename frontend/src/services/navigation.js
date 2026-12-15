@@ -2,8 +2,16 @@
 export function safeReturnTo(value, fallback = '/account') {
   if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//') || /[\\\u0000-\u0020]/.test(value)) return fallback;
   const pathname = value.split(/[?#]/)[0];
-  if (pathname === '/login' || pathname === '/register') return fallback;
+  if (/^\/(?:login|register|forgot-password|reset-password)\/?$/i.test(pathname)) return fallback;
   return value;
+}
+
+/** Nhận đúng một mã từ fragment để mã khôi phục không có trong URL request. */
+export function readResetToken(fragment) {
+  if (typeof fragment !== 'string' || !fragment.startsWith('#') || fragment.length > 2080) return '';
+  const values = new URLSearchParams(fragment.slice(1)).getAll('token');
+  if (values.length !== 1 || !values[0] || values[0].length > 2048 || /[^A-Za-z0-9._-]/.test(values[0])) return '';
+  return values[0];
 }
 
 /** Giữ tour và lịch khởi hành đã chọn trong URL để tiếp tục sau xác thực. */

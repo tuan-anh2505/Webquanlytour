@@ -22,8 +22,8 @@ function endpoint(path, portal) {
 }
 
 /** Gửi JSON với token đúng phạm vi và báo lỗi phiên riêng, không ghi JWT vào log. */
-async function request(path, { method = 'GET', body, signal, headers = {}, responseType = 'json' } = {}, portal = 'customer') {
-  const token = getToken(portal);
+async function request(path, { method = 'GET', body, signal, headers = {}, responseType = 'json', withSession = true } = {}, portal = 'customer') {
+  const token = withSession ? getToken(portal) : null;
   // Chỉ nhận header nghiệp vụ đã biết; caller không thể ghi đè Authorization để trộn hai phiên.
   const idempotencyKey = Object.entries(headers).find(([key]) => key.toLowerCase() === 'idempotency-key')?.[1];
   const response = await fetch(endpoint(path, portal), {

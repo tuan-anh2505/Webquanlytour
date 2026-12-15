@@ -17,13 +17,14 @@ function authenticateForPortal(portal) {
     try {
         payload = jwt.verify(authorization.replace(/^Bearer\s+/i, ''), config.secret, config.verifyOptions);
         if (!payload || payload.portal !== portal || typeof payload.sub !== 'string' || !/^[1-9]\d{0,19}$/.test(payload.sub) || BigInt(payload.sub) > 18446744073709551615n) throw new Error('Invalid portal or subject');
+        if (portal === 'customer' && payload.credential !== undefined && (typeof payload.credential !== 'string' || !/^[a-f0-9]{64}$/.test(payload.credential))) throw new Error('Invalid session version');
     } catch {
         return next(Object.assign(new Error('Phiên đăng nhập không hợp lệ hoặc đã hết hạn.'), { status: 401 }));
     }
     try {
-        const user = await User.findById(payload.sub);
+        const user = await User.findById(payload.sub, portal === 'customer' ? payload.credential ?? null : undefined);
         if (!user || user.status !== 'active' || !config.roles.includes(user.role)) {
-            return next(Object.assign(new Error('Tài khoản không còn hoạt động.'), { status: 401 }));
+            return next(Object.assign(new Error('Phiên đăng nhập không còn hiệu lực. Vui lòng đăng nhập lại.'), { status: 401 }));
         }
         user.permissions = user.role === 'staff' ? await User.permissionsFor(user.id) : [];
         req.user = user;
