@@ -121,6 +121,58 @@ test('token còn hạn của tài khoản bị khóa vẫn trả 401; /me không
   assert.equal((await request('/auth/me', { id: '3', method: 'PATCH', body: { role: 'admin' } })).status, 400);
 });
 
+test('hồ sơ hành khách chỉ dành cho Customer chính chủ và nằm ngoài hồ sơ phiên', async (t) => {
+  fixtures(t);
+  const path = '/auth/customer-profile';
+  const profile = { full_name: 'Khách kiểm thử', phone: '0900000000', date_of_birth: '2000-02-29',
+    gender: 'other', document_type: 'passport', document_number: 'TEST12345' };
+  let current = profile;
+  const read = t.mock.method(User, 'customerProfile', async id => {
+    assert.equal(id, '3');
+    return current;
+  });
+  const save = t.mock.method(User, 'updateCustomerProfile', async (id, data) => {
+    assert.equal(id, '3');
+    current = data;
+    return current;
+  });
+
+  for (const id of [undefined, '1', '2', '4']) {
+    assert.equal((await request(path, { id })).status, 401);
+    assert.equal((await request(path, { id, method: 'PUT', body: profile })).status, 401);
+  }
+  assert.equal(read.mock.callCount(), 0);
+  assert.equal(save.mock.callCount(), 0);
+  const result = await request(path + '?user_id=1', { id: '3' });
+  assert.deepEqual(result.body.data, { ...profile, profile_available: true });
+  assert.match(result.headers.get('cache-control'), /no-store/);
+  assert.equal((await request('/auth/me', { id: '3' })).body.data.document_number, undefined);
+
+  for (const invalid of [{ user_id: '1' }, { date_of_birth: '2001-02-29' }, { gender: 'invalid' }, { document_type: '' }, { document_number: '' }]) {
+    assert.equal((await request(path, { id: '3', method: 'PUT', body: { ...profile, ...invalid } })).status, 400);
+  }
+  assert.equal(save.mock.callCount(), 0);
+  const saved = await request(path, { id: '3', method: 'PUT', body: { ...profile, document_number: ' TEST12345 ' } });
+  assert.equal(saved.status, 200);
+  assert.deepEqual(saved.body.data, { ...profile, profile_available: true });
+
+  const cleared = await request(path, { id: '3', method: 'PUT', body: { full_name: profile.full_name, phone: null } });
+  assert.deepEqual(cleared.body.data, { full_name: profile.full_name, phone: null, date_of_birth: null,
+    gender: null, document_type: null, document_number: null, profile_available: true });
+});
+
+test('database chưa có cột hồ sơ vẫn trả dữ liệu cơ bản, thao tác lưu mở rộng báo chưa khả dụng', async (t) => {
+  fixtures(t);
+  function missingColumns() { throw Object.assign(new Error('Unknown column'), { code: 'ER_BAD_FIELD_ERROR' }); }
+  t.mock.method(User, 'customerProfile', missingColumns);
+  t.mock.method(User, 'updateCustomerProfile', missingColumns);
+  const result = await request('/auth/customer-profile', { id: '3' });
+  assert.equal(result.status, 200);
+  assert.equal(result.body.data.profile_available, false);
+  assert.equal(result.body.data.document_number, null);
+  assert.equal((await request('/auth/customer-profile', { id: '3', method: 'PUT', body: { full_name: 'Khách kiểm thử' } })).status, 503);
+});
+
 test('Admin đọc định nghĩa quyền; từ chối cấp khóa quyền ngoài whitelist', async (t) => {
   fixtures(t);
   const definitions = await request('/manage/users/permissions', { id: '1' });

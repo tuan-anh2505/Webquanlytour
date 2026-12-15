@@ -35,6 +35,12 @@ Mở [giao diện local](http://localhost:5173). Vite chuyển `/api` đến bac
 
 Cổng khách dùng `/login` và `/register`. Cổng vận hành mặc định ở `/operations/sign-in`, sử dụng JWT riêng và kiểm tra IP/CIDR. Khi chưa có Admin đang hoạt động, chạy `npm.cmd run create-admin` từ `backend`. Chương trình hỏi mật khẩu qua terminal. [Cấu hình cổng vận hành](docs/BAO_MAT_DANG_NHAP.md)
 
+### Hồ sơ tự điền khi đặt tour
+
+Customer có thể lưu số điện thoại, ngày sinh, giới tính, loại và số giấy tờ tại `/account`. Khi mở đơn mới, hệ thống điền số điện thoại liên hệ và dùng hồ sơ cho hành khách người lớn đầu tiên. Khách vẫn sửa được các trường hoặc bỏ thông tin tự điền khi đặt cho người khác. Chỉnh trực tiếp trên biểu mẫu chỉ áp dụng cho đơn đó.
+
+Với database chưa có bốn cột hồ sơ, áp dụng [SQL bổ sung hồ sơ khách](backend/migrations/001_customer_travel_profile.sql) một lần. Bốn cột mới cho phép để trống. Trước khi áp dụng SQL, tài khoản vẫn sửa được tên và số điện thoại, còn biểu mẫu đặt tour vẫn cho nhập tay. Cặp loại và số giấy tờ có thể xóa bằng cách để trống cả hai rồi lưu. Chỉ Customer chính chủ có thể đọc hồ sơ điền sẵn qua API. Mỗi đơn giữ thông tin hành khách tại lúc đặt.
+
 ## Nghiệp vụ từ tìm tour đến hoàn thành chuyến
 
 1. **Khám phá tour.** Guest lọc theo từ khóa, điểm đến, nơi đi, loại tour, danh mục, thời lượng, ngân sách, ngày khởi hành và số chỗ. Bộ lọc giá, ngày và sức chứa dùng cùng một lịch phù hợp. Chi tiết tour có ảnh, lịch trình, giá từng nhóm khách, điều kiện hủy và ngày đi/về. Khi bắt đầu đặt, ứng dụng giữ lịch và số khách đã chọn qua bước đăng nhập.

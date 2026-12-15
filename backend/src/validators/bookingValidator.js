@@ -18,14 +18,9 @@ function birthDate(value) {
   return value;
 }
 
-/** Chuẩn hóa một hành khách; giá và việc chiếm chỗ luôn do server quyết định. */
-function passenger(body) {
-  common.objectBody(body);
-  common.allowFields(body, ['full_name', 'passenger_type', 'date_of_birth', 'gender', 'document_type', 'document_number']);
-  if (!PASSENGER_TYPES.includes(body.passenger_type)) invalid('Loại hành khách không hợp lệ.', 'passenger_type');
+/** Hồ sơ tài khoản và biểu mẫu đặt tour dùng chung quy tắc ngày sinh và giấy tờ. */
+function passengerDetails(body) {
   const result = {
-    full_name: common.text(body.full_name, 'full_name', { max: 150 }),
-    passenger_type: body.passenger_type,
     date_of_birth: birthDate(body.date_of_birth),
     gender: body.gender === '' || body.gender == null ? null : body.gender,
     document_type: body.document_type === '' || body.document_type == null ? null : body.document_type,
@@ -35,6 +30,18 @@ function passenger(body) {
   if (result.document_type !== null && !['id_card', 'passport'].includes(result.document_type)) invalid('Loại giấy tờ không hợp lệ.', 'document_type');
   if (Boolean(result.document_type) !== Boolean(result.document_number)) invalid('Loại và số giấy tờ phải được nhập cùng nhau.', 'document_number');
   return result;
+}
+
+/** Chuẩn hóa một hành khách; giá và việc chiếm chỗ luôn do server quyết định. */
+function passenger(body) {
+  common.objectBody(body);
+  common.allowFields(body, ['full_name', 'passenger_type', 'date_of_birth', 'gender', 'document_type', 'document_number']);
+  if (!PASSENGER_TYPES.includes(body.passenger_type)) invalid('Loại hành khách không hợp lệ.', 'passenger_type');
+  return {
+    full_name: common.text(body.full_name, 'full_name', { max: 150 }),
+    passenger_type: body.passenger_type,
+    ...passengerDetails(body)
+  };
 }
 
 /** Booking nhận lịch, liên hệ, hành khách và mã; giá và trạng thái do server quyết định. */
@@ -109,4 +116,4 @@ function confirmation(body) {
   return common.text(body.note, 'note', { required: false, max: 500 }) || 'Nhân viên xác nhận booking đã đủ điều kiện.';
 }
 
-module.exports = { create, quote, list, cancellation, confirmation, idempotencyKey, id, passenger };
+module.exports = { create, quote, list, cancellation, confirmation, idempotencyKey, id, passenger, passengerDetails };

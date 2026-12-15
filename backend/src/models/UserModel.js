@@ -3,6 +3,7 @@ const { sampleCustomerEmails, customerEmailPlaceholders } = require('../config/s
 
 // Danh sách cột an toàn dùng cho mọi API; password_hash chỉ được đọc khi đăng nhập.
 const SAFE_COLUMNS = 'id, email, full_name, phone, role, status, email_verified_at, last_login_at, created_at, updated_at';
+const CUSTOMER_PROFILE_COLUMNS = 'full_name, phone, date_of_birth, gender, document_type, document_number';
 
 /** Tạo lỗi nghiệp vụ để middleware chung trả đúng HTTP status. */
 function modelError(status, message) {
@@ -12,7 +13,7 @@ function modelError(status, message) {
 const User = {
     /** Tìm tài khoản kèm hash mật khẩu; chỉ dùng nội bộ cho xác thực. */
     async findByEmail(email) {
-        const [rows] = await pool.query('SELECT * FROM users WHERE email = ? LIMIT 1', [email]);
+        const [rows] = await pool.query('SELECT id, password_hash, role, status FROM users WHERE email = ? LIMIT 1', [email]);
         return rows[0];
     },
 
@@ -46,6 +47,21 @@ const User = {
     async updateProfile(id, { full_name, phone }) {
         await pool.query('UPDATE users SET full_name = ?, phone = ? WHERE id = ?', [full_name, phone, id]);
         return this.findById(id);
+    },
+
+    /** Chỉ endpoint hồ sơ Customer đọc dữ liệu giấy tờ và ngày sinh. */
+    async customerProfile(id) {
+        const [rows] = await pool.query(`SELECT ${CUSTOMER_PROFILE_COLUMNS} FROM users
+            WHERE id = ? AND role = 'customer' AND status = 'active' LIMIT 1`, [id]);
+        return rows[0];
+    },
+
+    /** Lưu hồ sơ và liên hệ cùng một lần, giữ nguyên dữ liệu hành khách trong các đơn đã tạo. */
+    async updateCustomerProfile(id, { full_name, phone, date_of_birth, gender, document_type, document_number }) {
+        await pool.query(`UPDATE users SET full_name = ?, phone = ?, date_of_birth = ?, gender = ?,
+            document_type = ?, document_number = ? WHERE id = ? AND role = 'customer' AND status = 'active'`,
+            [full_name, phone, date_of_birth, gender, document_type, document_number, id]);
+        return this.customerProfile(id);
     },
 
     /** Phân trang tài khoản cho Admin, giữ các điều kiện tìm kiếm dưới dạng tham số SQL. */

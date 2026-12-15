@@ -5,23 +5,35 @@ import { useAuth } from '../../hooks/useAuth';
 import { api } from '../../services/api';
 import { RequestState, Feedback } from '../../components/Feedback';
 import { FormField } from '../../components/FormField';
+import { PassengerIdentityFields } from '../../components/PassengerIdentityFields';
 import { dateTime, money } from '../../services/format';
 import { bookingPayload, initialPassengerTypes, passengerLabels, quoteBooking } from '../../services/booking';
+import { bookingTravelers, customerProfilePath, travelerIdentity, updateTravelerField } from '../../services/customerProfile';
 
 /** Thu thập hành khách/liên hệ. Backend chốt giá và giữ chỗ trong transaction. */
 export function BookingStartPage() {
-  const [params] = useSearchParams();
   const { user } = useAuth();
+  const [params] = useSearchParams();
+  return <BookingStartForm key={user.id + ':' + params.toString()} user={user} params={params} />;
+}
+
+function BookingStartForm({ user, params }) {
   const navigate = useNavigate();
   const tourId = params.get('tour');
-  const resource = useResource(tourId && /^\d+$/.test(tourId) ? '/tours/' + tourId : null);
+  const tourPath = tourId && /^\d+$/.test(tourId) ? '/tours/' + tourId : null;
+  const resource = useResource(tourPath);
   const tour = resource.data;
   const schedule = tour?.schedules?.find(item => String(item.id) === params.get('schedule'));
+  const profile = useResource(tourPath && params.get('schedule') ? customerProfilePath : null);
   const idempotencyKey = useRef(null);
   if (!idempotencyKey.current) idempotencyKey.current = crypto.randomUUID();
-  const [passengers, setPassengers] = useState(() => initialPassengerTypes(params).map((type, index) => ({
-    key: crypto.randomUUID(), full_name: index === 0 ? user.full_name || '' : '', passenger_type: type
+  const [passengerDrafts, setPassengerDrafts] = useState(() => initialPassengerTypes(params).map((type, index) => ({
+    key: crypto.randomUUID(), full_name: '', passenger_type: type, useProfile: index === 0 && type === 'adult'
   })));
+  const [contact, setContact] = useState({});
+  const savedName = profile.data?.full_name ?? user.full_name ?? '';
+  const savedPhone = (profile.data ? profile.data.phone : user.phone) ?? '';
+  const passengers = useMemo(() => bookingTravelers(passengerDrafts, profile.data, savedName), [passengerDrafts, profile.data, savedName]);
   const [state, setState] = useState({});
   const [promotionCode, setPromotionCode] = useState('');
   const [promotion, setPromotion] = useState({});
@@ -30,7 +42,6 @@ export function BookingStartPage() {
     catch { return null; }
   }, [passengers, schedule]);
   const unavailable = !schedule || !quote || quote.seats > Number(schedule.available_seats) || Number(schedule.available_seats) <= 0;
-  const today = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
   const requestQuote = {
     schedule_id: String(schedule?.id || ''),
     passenger_types: passengers.map(passenger => passenger.passenger_type),
@@ -39,14 +50,28 @@ export function BookingStartPage() {
   const quoteKey = JSON.stringify(requestQuote);
   const activePromotion = promotion.key === quoteKey ? promotion.data : null;
 
+  function changeContact(field, value) {
+    setContact(current => ({ ...current, [field]: value }));
+  }
+
   /** Cập nhật hành khách mà không gửi giá hoặc quyền chiếm chỗ do client tự gán. */
-  function updatePassenger(key, field, value) {
-    setPassengers(current => current.map(row => row.key === key ? { ...row, [field]: value } : row));
+  function updatePassenger(passenger, field, value) {
+    const draft = updateTravelerField(passenger, field, value);
+    if (passenger.useProfile && field === 'passenger_type' && value !== 'adult') {
+      Object.assign(draft, travelerIdentity(), { full_name: '' });
+    }
+    // Giữ các giá trị đang hiển thị từ lần sửa đầu tiên, kể cả khi API hồ sơ trả về sau đó.
+    setPassengerDrafts(current => current.map(row => row.key === passenger.key ? { ...draft, useProfile: false } : row));
+  }
+  function clearPassenger(key) {
+    setPassengerDrafts(current => current.map(row => row.key === key
+      ? { ...row, full_name: '', ...travelerIdentity(), useProfile: false }
+      : row));
   }
   function addPassenger() {
-    setPassengers(current => [...current, { key: crypto.randomUUID(), full_name: '', passenger_type: 'adult' }]);
+    setPassengerDrafts(current => [...current, { key: crypto.randomUUID(), full_name: '', passenger_type: 'adult' }]);
   }
-  function removePassenger(key) { setPassengers(current => current.filter(row => row.key !== key)); }
+  function removePassenger(key) { setPassengerDrafts(current => current.filter(row => row.key !== key)); }
 
   /** Xem số tiền giảm trước khi tạo đơn. Kết quả chỉ dùng cho đúng lịch và nhóm khách đã kiểm tra. */
   async function applyPromotion() {
@@ -93,9 +118,9 @@ export function BookingStartPage() {
             <section className="panel">
               <h2>Thông tin liên hệ</h2>
               <div className="form-grid">
-                <FormField label="Họ và tên liên hệ" name="contact_name" defaultValue={user.full_name || ''} autoComplete="name" maxLength={150} required />
+                <FormField label="Họ và tên liên hệ" name="contact_name" value={contact.full_name ?? savedName} onChange={event => changeContact('full_name', event.target.value)} autoComplete="name" maxLength={150} required />
                 <FormField label="Email" name="contact_email" type="email" defaultValue={user.email || ''} autoComplete="email" maxLength={255} required />
-                <FormField label="Số điện thoại" name="contact_phone" type="tel" defaultValue={user.phone || ''} autoComplete="tel" maxLength={25} required />
+                <FormField label="Số điện thoại" name="contact_phone" type="tel" value={contact.phone ?? savedPhone} onChange={event => changeContact('phone', event.target.value)} autoComplete="tel" maxLength={25} required />
               </div>
               <FormField label="Ghi chú cho công ty" name="customer_note" as="textarea" rows={3} maxLength={2000} />
             </section>
@@ -108,26 +133,17 @@ export function BookingStartPage() {
               {passengers.map((passenger, index) => <article className="passenger-editor" key={passenger.key}>
                 <div className="passenger-heading">
                   <h3>Hành khách {index + 1}</h3>
-                  {passengers.length > 1 && <button type="button" className="text-button" onClick={() => removePassenger(passenger.key)} aria-label={'Bỏ hành khách ' + (index + 1)}>Bỏ hành khách</button>}
+                  <div className="button-row">
+                    {index === 0 && (passenger.useProfile || passenger.full_name || Object.values(travelerIdentity(passenger)).some(Boolean)) && <button type="button" className="text-button" onClick={() => clearPassenger(passenger.key)}>Đặt cho người khác</button>}
+                    {passengers.length > 1 && <button type="button" className="text-button" onClick={() => removePassenger(passenger.key)} aria-label={'Bỏ hành khách ' + (index + 1)}>Bỏ hành khách</button>}
+                  </div>
                 </div>
                 <div className="form-grid">
-                  <FormField label="Họ và tên" name={'passenger-name-' + index} value={passenger.full_name} onChange={event => updatePassenger(passenger.key, 'full_name', event.target.value)} maxLength={150} required />
-                  <FormField label="Loại hành khách" name={'passenger-type-' + index} as="select" value={passenger.passenger_type} onChange={event => updatePassenger(passenger.key, 'passenger_type', event.target.value)}>
+                  <FormField label="Họ và tên" name={'passenger-name-' + index} value={passenger.full_name} onChange={event => updatePassenger(passenger, 'full_name', event.target.value)} maxLength={150} required />
+                  <FormField label="Loại hành khách" name={'passenger-type-' + index} as="select" value={passenger.passenger_type} onChange={event => updatePassenger(passenger, 'passenger_type', event.target.value)}>
                     {Object.entries(passengerLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                   </FormField>
-                  <FormField label="Ngày sinh (tùy chọn)" name={'passenger-dob-' + index} type="date" max={today} value={passenger.date_of_birth || ''} onChange={event => updatePassenger(passenger.key, 'date_of_birth', event.target.value)} />
-                  <FormField label="Giới tính (tùy chọn)" name={'passenger-gender-' + index} as="select" value={passenger.gender || ''} onChange={event => updatePassenger(passenger.key, 'gender', event.target.value)}>
-                    <option value="">Chưa cung cấp</option>
-                    <option value="male">Nam</option>
-                    <option value="female">Nữ</option>
-                    <option value="other">Khác</option>
-                  </FormField>
-                  <FormField label="Loại giấy tờ (tùy chọn)" name={'passenger-document-type-' + index} as="select" value={passenger.document_type || ''} onChange={event => updatePassenger(passenger.key, 'document_type', event.target.value)}>
-                    <option value="">Chưa cung cấp</option>
-                    <option value="id_card">CCCD/CMND</option>
-                    <option value="passport">Hộ chiếu</option>
-                  </FormField>
-                  <FormField label="Số giấy tờ (tùy chọn)" name={'passenger-document-' + index} value={passenger.document_number || ''} onChange={event => updatePassenger(passenger.key, 'document_number', event.target.value)} maxLength={100} />
+                  <PassengerIdentityFields passenger={passenger} onChange={(field, value) => updatePassenger(passenger, field, value)} namePrefix={'passenger-' + index} />
                 </div>
               </article>)}
             </section>

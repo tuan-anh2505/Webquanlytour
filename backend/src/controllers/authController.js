@@ -2,6 +2,7 @@ const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const User = require('../models/UserModel');
 const validate = require('../validators/authValidator');
+const { passengerDetails } = require('../validators/bookingValidator');
 const { getPortalConfig } = require('../config/authPortal');
 
 /** Tạo token có phạm vi cổng rõ ràng; quyền thực vẫn được đọc lại từ DB mỗi request. */
@@ -86,4 +87,39 @@ async function updateMe(req, res) {
     res.json({ data: await publicUser(req.user.id) });
 }
 
-module.exports = { register, login, loginOperations, me, updateMe };
+/** Hồ sơ dành riêng cho biểu mẫu tài khoản và đặt tour. Phiên dùng DTO cơ bản. */
+async function customerProfile(req, res) {
+    try {
+        const profile = await User.customerProfile(req.user.id);
+        if (!profile) throw Object.assign(new Error('Không tìm thấy hồ sơ khách hàng.'), { status: 404 });
+        res.json({ data: { ...profile, profile_available: true } });
+    } catch (error) {
+        // Cho phép tài khoản và đặt tour hoạt động trên database trước khi bổ sung cột.
+        if (error.code !== 'ER_BAD_FIELD_ERROR') throw error;
+        res.json({ data: {
+            full_name: req.user.full_name, phone: req.user.phone ?? null,
+            date_of_birth: null, gender: null, document_type: null, document_number: null, profile_available: false
+        } });
+    }
+}
+
+/** Lấy chủ hồ sơ từ token, từ chối dữ liệu ngoài các trường biểu mẫu. */
+async function updateCustomerProfile(req, res) {
+    const body = validate.objectBody(req.body);
+    validate.allowFields(body, ['full_name', 'phone', 'date_of_birth', 'gender', 'document_type', 'document_number']);
+    const data = {
+        full_name: validate.text(body.full_name, 'full_name', { max: 150 }),
+        phone: validate.phone(body.phone),
+        ...passengerDetails(body)
+    };
+    try {
+        const profile = await User.updateCustomerProfile(req.user.id, data);
+        if (!profile) throw Object.assign(new Error('Không tìm thấy hồ sơ khách hàng.'), { status: 404 });
+        res.json({ data: { ...profile, profile_available: true } });
+    } catch (error) {
+        if (error.code !== 'ER_BAD_FIELD_ERROR') throw error;
+        throw Object.assign(new Error('Chức năng lưu thông tin hành khách chưa khả dụng.'), { status: 503 });
+    }
+}
+
+module.exports = { register, login, loginOperations, me, updateMe, customerProfile, updateCustomerProfile };
