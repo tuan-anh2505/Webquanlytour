@@ -39,6 +39,7 @@ async function startServer() {
       clearTimeout(timer);
       process.exit(0);
     });
+    require('./services/consultationEvents').closeAll();
   }
   process.once('SIGINT', shutdown);
   process.once('SIGTERM', shutdown);

@@ -4,6 +4,7 @@ const site = require('./siteValidator');
 
 const TOPICS = Object.freeze(['tour', 'group', 'combo', 'visa']);
 const STATUSES = Object.freeze(['pending', 'handled']);
+const MAX_MESSAGE_LENGTH = 1500;
 
 function validateTopic(value) {
   if (!TOPICS.includes(value)) throw common.validationError('Hãy chọn chủ đề tư vấn.', 'topic');
@@ -46,7 +47,7 @@ function create(body) {
     destination: common.text(body.destination, 'Điểm đến', { required: false, max: 150 }),
     group_size: groupSize,
     travel_date: optionalTravelDate(body.travel_date),
-    message: common.text(body.message, 'Nội dung yêu cầu', { max: 1500 }),
+    message: common.text(body.message, 'Nội dung yêu cầu', { max: MAX_MESSAGE_LENGTH }),
   };
 }
 
@@ -62,4 +63,26 @@ function update(body) {
   return body.status;
 }
 
-module.exports = { create, list, update };
+function thread(body) {
+  common.objectBody(body);
+  common.allowFields(body, ['key']);
+  return body.key;
+}
+
+/** Tác giả được xác định theo tuyến API. Chỉ tuyến liên kết riêng nhận thêm mã truy cập. */
+function message(body, accessByKey = false) {
+  common.objectBody(body);
+  common.allowFields(body, accessByKey ? ['key', 'message'] : ['message']);
+  return { key: body.key, message: common.text(body.message, 'Nội dung tin nhắn', { max: MAX_MESSAGE_LENGTH }) };
+}
+
+function accessLink(body) {
+  common.objectBody(body);
+  common.allowFields(body, ['rotate']);
+  if (body.rotate !== undefined && typeof body.rotate !== 'boolean') {
+    throw common.validationError('Xác nhận tạo lại liên kết không hợp lệ.', 'rotate');
+  }
+  return body.rotate === true;
+}
+
+module.exports = { create, list, update, thread, message, accessLink };

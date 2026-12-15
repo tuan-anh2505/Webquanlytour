@@ -4,12 +4,17 @@ import { useAuth } from '../../hooks/useAuth';
 import { FormField } from '../../components/FormField';
 import { Feedback } from '../../components/Feedback';
 import { safeReturnTo } from '../../services/navigation';
+import { buildConsultationThreadPath, readConsultationThreadKey } from '../../services/consultation';
 
 /** Đăng ký/đăng nhập và trả về đúng hành trình đã chọn; không gửi role đặc quyền. */
 export function AuthPage({ register = false }) {
   const [params] = useSearchParams();
   const location = useLocation();
   const next = safeReturnTo(params.get('next'));
+  const consultationId = /^\/tu-van\/([1-9]\d{0,19})$/.exec(next)?.[1];
+  // Khóa của phiếu khách vãng lai ở router state, tránh đưa vào query của trang đăng nhập.
+  const consultationFragment = consultationId ? location.state?.consultationFragment : '';
+  const consultationKey = readConsultationThreadKey(consultationFragment);
   const { user, loading, authenticate } = useAuth();
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -21,7 +26,9 @@ export function AuthPage({ register = false }) {
     catch (failure) { setError(failure.message || 'Không thể kết nối máy chủ.'); }
     finally { setSaving(false); }
   }
-  if (!loading && user) return <Navigate to={next} replace />;
+  if (!loading && user) {
+    return <Navigate to={consultationKey ? buildConsultationThreadPath(consultationId, consultationKey) : next} replace />;
+  }
   const resetSuccess = !register && location.state?.passwordReset === true && 'Đã đổi mật khẩu. Bạn có thể đăng nhập bằng mật khẩu mới.';
   return <div className="auth-page container">
     <section className="auth-story">
@@ -44,7 +51,7 @@ export function AuthPage({ register = false }) {
         <button className="button wide" disabled={saving || loading}>{saving ? 'Đang xử lý…' : register ? 'Tạo tài khoản' : 'Đăng nhập'} <span aria-hidden="true">→</span></button>
       </form>
       {!register && <p className="auth-switch"><Link to={'/forgot-password?next=' + encodeURIComponent(next)}>Quên mật khẩu?</Link></p>}
-      <p className="auth-switch">{register ? 'Đã có tài khoản? ' : 'Bạn chưa có tài khoản? '}<Link to={`${register ? '/login' : '/register'}?next=${encodeURIComponent(next)}`}>{register ? 'Đăng nhập' : 'Đăng ký ngay'}</Link></p>
+      <p className="auth-switch">{register ? 'Đã có tài khoản? ' : 'Bạn chưa có tài khoản? '}<Link to={`${register ? '/login' : '/register'}?next=${encodeURIComponent(next)}`} state={consultationKey ? { consultationFragment } : undefined}>{register ? 'Đăng nhập' : 'Đăng ký ngay'}</Link></p>
     </section>
   </div>;
 }

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { safeReturnTo, bookingPath, safeOperationsReturnTo, readResetToken } from '../src/services/navigation.js';
 import { operationsLoginPath } from '../src/services/portalConfig.js';
 import { initialPassengerTypes } from '../src/services/booking.js';
+import { buildConsultationThreadPath, readConsultationThreadKey } from '../src/services/consultation.js';
 
 test('đường dẫn tiếp tục chỉ chấp nhận trang nội bộ an toàn', () => {
   for (const value of ['https://example.com', '//example.com', '/\\example.com', '/login?next=/', '/register', '/\nexample.com', null]) assert.equal(safeReturnTo(value), '/account');
@@ -16,6 +17,27 @@ test('mã đặt lại chỉ lấy từ fragment, không nhận ký tự lạ ho
   }
   assert.equal(safeReturnTo('/reset-password#token=fixture'), '/account');
   assert.equal(safeReturnTo('/FORGOT-PASSWORD/'), '/account');
+});
+
+test('liên kết tư vấn giữ mã riêng trong fragment và giữ nguyên ID lớn', () => {
+  const id = '9007199254740993';
+  const key = 'ab_-' + 'x'.repeat(39);
+  const url = new URL(buildConsultationThreadPath(id, key), 'https://example.test');
+  assert.equal(url.pathname, '/tu-van/' + id);
+  assert.equal(url.search, '');
+  assert.equal(readConsultationThreadKey(url.hash), key);
+  for (const invalid of ['', null, '?key=' + key, '#key=' + key + '\n', '#key=' + key + '&key=' + key, '#key=' + key.slice(1), '#key=/' + key.slice(1)]) {
+    assert.equal(readConsultationThreadKey(invalid), '');
+  }
+});
+
+test('đường dẫn phiếu đã lưu trong tài khoản dùng được làm đích sau đăng nhập', () => {
+  const id = '9007199254740993';
+  const path = buildConsultationThreadPath(id);
+  assert.equal(path, '/tu-van/' + id);
+  const signIn = new URL('/login?next=' + encodeURIComponent(path), 'https://example.test');
+  assert.equal(safeReturnTo(signIn.searchParams.get('next')), path);
+  assert.equal(signIn.hash, '');
 });
 
 test('giữ tour và lịch khởi hành sau đăng nhập mà không mất BIGINT', () => {

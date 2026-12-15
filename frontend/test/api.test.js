@@ -1,6 +1,7 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { api, customerApi, operationsApi, getToken, saveToken, clearLegacySession } from '../src/services/api.js';
+import { subscribeConsultation } from '../src/services/consultationEvents.js';
 
 let values, calls, events;
 beforeEach(() => {
@@ -78,4 +79,47 @@ test('Idempotency-Key được gửi lại nguyên vẹn, caller không ghi đè
   assert.equal(calls[0].options.headers.Authorization, 'Bearer customer-token');
   await operationsApi.post('/manage/bookings/1/confirm', {}, { headers: { Authorization: 'Bearer customer-token' } });
   assert.equal(calls[1].options.headers.Authorization, 'Bearer ops-token');
+});
+
+test('luồng tư vấn tách khóa khách vãng lai và JWT của hai cổng', async () => {
+  saveToken('customer-token'); saveToken('ops-token', 'operations');
+  global.fetch = async (url, options) => {
+    calls.push({ url, options });
+    return new Response('event: thread\ndata: {"data":{"id":"8","messages":[]}}\n\n', {
+      headers: { 'Content-Type': 'text/event-stream; charset=utf-8' },
+    });
+  };
+  const signal = new AbortController().signal;
+  const snapshots = [];
+  const onThread = thread => snapshots.push(thread);
+  await subscribeConsultation({ id: '8', accessKey: 'test-only', signal, onThread });
+  await subscribeConsultation({ id: '8', operations: true, signal, onThread });
+  await subscribeConsultation({ id: '9007199254740993', signal, onThread });
+  assert.equal(calls[0].url, '/api/consultations/8/events');
+  assert.equal(calls[0].options.method, 'POST');
+  assert.equal(calls[0].options.headers.Accept, 'text/event-stream');
+  assert.equal(calls[0].options.headers.Authorization, undefined);
+  assert.deepEqual(JSON.parse(calls[0].options.body), { key: 'test-only' });
+  assert.equal(calls[1].url, '/api/manage/consultations/8/events');
+  assert.equal(calls[1].options.method, 'GET');
+  assert.equal(calls[1].options.headers.Authorization, 'Bearer ops-token');
+  assert.equal(calls[2].url, '/api/consultations/9007199254740993/events');
+  assert.equal(calls[2].options.method, 'GET');
+  assert.equal(calls[2].options.headers.Authorization, 'Bearer customer-token');
+  assert.equal(calls[2].options.body, undefined);
+  assert.equal(snapshots.length, 3);
+  assert.ok(snapshots.every(snapshot => snapshot.id === '8' && snapshot.messages.length === 0));
+});
+
+test('luồng tư vấn chỉ phát sự kiện hết hạn phiên cho cổng đang sử dụng', async () => {
+  saveToken('customer-token');
+  saveToken('ops-token', 'operations');
+  global.fetch = async () => new Response('event: unavailable\ndata: {"status":401}\n\n', {
+    headers: { 'Content-Type': 'text/event-stream' },
+  });
+  const options = { id: '8', signal: new AbortController().signal, onThread: assert.fail };
+  await assert.rejects(subscribeConsultation({ ...options, operations: true }), { status: 401 });
+  await assert.rejects(subscribeConsultation({ ...options, accessKey: 'test-only' }), { status: 401 });
+  await assert.rejects(subscribeConsultation(options), { status: 401 });
+  assert.deepEqual(events, ['auth:expired:operations', 'auth:expired:customer']);
 });

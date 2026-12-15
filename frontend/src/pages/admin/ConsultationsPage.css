@@ -1,0 +1,74 @@
+.consultation-inbox-card {
+  min-width: 0;
+}
+
+.consultation-inbox-actions {
+  flex-wrap: wrap;
+}
+
+.consultation-inbox-thread {
+  margin-top: 1.25rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--line);
+}
+
+.consultation-inbox-thread-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.consultation-inbox-thread-header h3 {
+  margin: 0;
+}
+
+.consultation-inbox-history {
+  display: grid;
+  gap: 0.75rem;
+  max-width: 52rem;
+  padding: 0;
+  margin: 0 0 1rem;
+  list-style: none;
+}
+
+.consultation-inbox-history li {
+  padding: 0.85rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 0.65rem;
+  background: #f6f8fc;
+}
+
+.consultation-inbox-history li.is-staff {
+  background: #eef5fb;
+  border-color: #d9e5f1;
+}
+
+.consultation-inbox-history li > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.2rem 0.7rem;
+  color: var(--ink);
+}
+
+.consultation-inbox-history small {
+  color: var(--muted);
+}
+
+.consultation-inbox-history p {
+  margin: 0.35rem 0 0;
+}
+
+.consultation-inbox-reply,
+.consultation-inbox-share {
+  max-width: 52rem;
+}
+
+.consultation-inbox-share {
+  border-top: 1px solid var(--line);
+  margin-top: 1.25rem;
+  padding-top: 1.25rem;
+}

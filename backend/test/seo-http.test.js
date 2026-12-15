@@ -49,6 +49,18 @@ test('mở trực tiếp các trang khôi phục mật khẩu khi Express phục
   assert.match(await reset.text(), /noindex,nofollow/);
 });
 
+test('liên kết tư vấn mở trực tiếp và dữ liệu phiếu không được chèn vào HTML', async t => {
+  fixture(t);
+  const res = await fetch(base + '/tu-van/42#key=test-fragment');
+  const html = await res.text();
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('referrer-policy'), 'no-referrer');
+  assert.match(html, /Trao đổi tư vấn \| Công ty Tour/);
+  assert.match(html, /noindex,nofollow/);
+  assert.match(html, /<div id="root"><\/div>/);
+  assert.doesNotMatch(html, /test-fragment/);
+});
+
 test('liên hệ và các trang hỗ trợ mở được trực tiếp từ đường dẫn công khai', async t => {
   fixture(t);
   t.mock.method(Content, 'article', async () => { throw Object.assign(new Error('Chưa xuất bản'), { status: 404 }); });

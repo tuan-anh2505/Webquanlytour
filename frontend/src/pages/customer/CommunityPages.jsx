@@ -16,7 +16,29 @@ export function NotificationsPage({ manage = false }) {
     try { if (id) await api.patch(base + '/' + id + '/read', {}); else await api.post(base + '/read-all', {}); resource.reload(); setState({}); }
     catch (error) { setState({ error: error.message }); }
   }
-  return <div className={manage ? '' : 'container narrow page-space'}><div className="page-heading"><div><span className="eyebrow">CẬP NHẬT DÀNH CHO BẠN</span><h1>Thông báo</h1><p className="muted">{resource.unread || 0} thông báo chưa đọc</p></div><button className="button secondary small" disabled={state.saving} onClick={() => read()}>Đánh dấu tất cả đã đọc</button></div><Feedback {...state} /><RequestState resource={resource}>{resource.data?.length ? resource.data.map(item => <article className={'panel notification-item ' + (item.is_read ? '' : 'unread')} key={item.id}><small className="muted">{dateTime(item.created_at, true)}</small><h2>{item.title}</h2><p>{item.message}</p><div className="button-row">{item.link_url?.startsWith('/') && !item.link_url.startsWith('//') && <Link className="text-button" to={item.link_url} onClick={() => read(item.id)}>Xem thông tin →</Link>}{!item.is_read && <button className="text-button" disabled={state.saving} onClick={() => read(item.id)}>Đã đọc</button>}</div></article>) : <EmptyState title="Chưa có thông báo">Các cập nhật booking và chuyến đi sẽ xuất hiện tại đây.</EmptyState>}<Pagination meta={resource.meta} onChange={page => setParams({ page })} /></RequestState></div>;
+  return <div className={manage ? '' : 'container narrow page-space'}>
+    <div className="page-heading">
+      <div><span className="eyebrow">CẬP NHẬT DÀNH CHO BẠN</span><h1>Thông báo</h1><p className="muted">{resource.unread || 0} thông báo chưa đọc</p></div>
+      <button className="button secondary small" disabled={state.saving} onClick={() => read()}>Đánh dấu tất cả đã đọc</button>
+    </div>
+    <Feedback {...state} />
+    <RequestState resource={resource}>
+      {resource.data?.length ? resource.data.map(item => <article className={'panel notification-item ' + (item.is_read ? '' : 'unread')} key={item.id}>
+        <small className="muted">{dateTime(item.created_at, true)}</small>
+        <h2>{item.title}</h2>
+        <p>{item.message}</p>
+        <div className="button-row">
+          {item.link_url?.startsWith('/') && !item.link_url.startsWith('//') && <Link className="text-button" to={item.link_url} onClick={item.is_read ? undefined : () => read(item.id)}>
+            {item.type === 'support.consultation.reply' ? 'Mở cuộc tư vấn' : 'Xem thông tin →'}
+          </Link>}
+          {!item.is_read && <button className="text-button" disabled={state.saving} onClick={() => read(item.id)}>Đã đọc</button>}
+        </div>
+      </article>) : <EmptyState title="Chưa có thông báo">
+        {manage ? 'Các cập nhật booking và chuyến đi sẽ xuất hiện tại đây.' : 'Phản hồi tư vấn và cập nhật booking của bạn sẽ xuất hiện tại đây.'}
+      </EmptyState>}
+      <Pagination meta={resource.meta} onChange={page => setParams({ page })} />
+    </RequestState>
+  </div>;
 }
 
 /** Danh sách yêu thích của Customer, xóa chỉ quan hệ yêu thích theo thao tác người dùng. */

@@ -51,11 +51,22 @@ Với database chưa có bốn cột hồ sơ, áp dụng [SQL bổ sung hồ s�
 ## Nghiệp vụ từ tìm tour đến hoàn thành chuyến
 
 1. **Khám phá tour.** Guest lọc theo từ khóa, điểm đến, nơi đi, loại tour, danh mục, thời lượng, ngân sách, ngày khởi hành và số chỗ. Bộ lọc giá, ngày và sức chứa dùng cùng một lịch phù hợp. Chi tiết tour có ảnh, lịch trình, giá từng nhóm khách, điều kiện hủy và ngày đi/về. Khi bắt đầu đặt, ứng dụng giữ lịch và số khách đã chọn qua bước đăng nhập.
-2. **Tư vấn.** Các trang `/lien-he`, `/dich-vu/combo` và `/dich-vu/visa` tiếp nhận yêu cầu của Guest. Admin hoặc Staff có quyền xử lý tại `/admin/consultations`. Yêu cầu dùng loại bản ghi riêng trong `notifications`, cần một Admin đang hoạt động để tiếp nhận và xuất hiện trong danh sách nghiệp vụ tư vấn.
+2. **Tư vấn.** Khách gửi yêu cầu tại `/lien-he`, `/dich-vu/combo` hoặc `/dich-vu/visa`. Phiếu gửi khi đã đăng nhập được lưu vào tài khoản. Khách chưa đăng nhập có thể dùng liên kết riêng. Admin hoặc Staff có quyền trao đổi trong phiếu tại `/admin/consultations`.
 3. **Giữ chỗ và khuyến mãi.** Khách nhập liên hệ, hành khách và mã giảm giá tùy chọn. API tính lại giá và chỗ, khóa tour/lịch, kiểm tra hạn lượt mã và ghi đơn trong cùng transaction. Người lớn và trẻ em sử dụng chỗ. Em bé có giá riêng và không dùng chỗ. Mỗi đơn có ít nhất một người lớn. Thời hạn mặc định là 15 phút và kết thúc chậm nhất vào giờ khởi hành. Khóa `Idempotency-Key` bảo vệ khỏi gửi trùng đơn.
 4. **Thanh toán và hủy.** Tổng bằng 0 được xác nhận trực tiếp. Với đơn có phí, hệ thống tạo giao dịch đang xử lý từ giá đã chốt. Đơn có thể hủy trước khởi hành theo điều kiện. Hủy hoặc hết hạn giải phóng chỗ một lần. Mã giảm giá của đơn chờ chưa hoàn tất được trả lượt theo luồng hủy/hết hạn. Trường hợp đã thu tiền phát sinh yêu cầu hoàn theo trạng thái giao dịch.
 5. **Điều hành.** Staff có quyền nhập điểm hẹn, giờ tập trung, vận chuyển, lưu trú và hướng dẫn cho khách. Phân công hướng dẫn viên kiểm tra trùng lịch. Khi hoàn thành đúng điều kiện, hệ thống chuyển trạng thái các đơn hợp lệ. Khách chính chủ xem thông tin chuyến từ chi tiết booking.
 6. **Sau chuyến.** Customer đã hoàn thành tour có thể viết đánh giá. Nội dung mới hoặc chỉnh sửa được duyệt trước khi công khai. Yêu thích, thông báo và lịch sử booking nằm trong tài khoản. Email mặc định lưu bản xem trước khi dùng `EMAIL_MODE=file`. Chế độ gửi SMTP cần cấu hình riêng.
+
+### Trao đổi trong phiếu tư vấn
+
+1. Khách đã đăng nhập nhận cập nhật trong mục **Thông báo** khi nhân viên trả lời. Bấm **Mở cuộc tư vấn** để xem lại lịch sử và nhắn tiếp từ tài khoản của mình, kể cả khi đã đóng tab hoặc đổi thiết bị. Khách chưa đăng nhập giữ liên kết riêng trên màn hình gửi thành công.
+2. Admin hoặc Staff mở mục **Yêu cầu tư vấn**, chọn phiếu và nhập nội dung trả lời. `consultations.read` cho phép xem phiếu và lịch sử. Cần thêm `consultations.write` để trả lời, quản lý liên kết và đổi trạng thái.
+3. Với phiếu đã gửi khi chưa đăng nhập hoặc phiếu cũ, mở liên kết riêng, đăng nhập và chọn **Lưu vào tài khoản** để nhận thông báo trong website. Nếu khách mất liên kết của một phiếu chưa lưu, nhân viên có thể tạo liên kết mới và gửi riêng qua kênh liên hệ đã xác nhận. Tạo liên kết mới sẽ vô hiệu hóa liên kết riêng cũ.
+4. Khi đã tư vấn xong, nhân viên đánh dấu đã xử lý. Hai bên vẫn đọc được lịch sử. Đưa phiếu về chờ xử lý để tiếp tục trao đổi.
+
+Trong lúc mở phiếu, tin nhắn và trạng thái tự cập nhật ở hai phía qua Server-Sent Events (SSE). Khi kết nối gián đoạn, giao diện tự kết nối lại và lấy lịch sử mới nhất. Nếu khách mở lại liên kết sau khi đã rời trang, hệ thống tải lịch sử đã lưu.
+
+Các trường liên hệ trên biểu mẫu chỉ hiển thị trong màn hình vận hành. Cuộc trao đổi dùng các bản ghi thuộc phân hệ tư vấn trong bảng `notifications` hiện có. Hệ thống cần một Admin đang hoạt động để tiếp nhận phiếu mới.
 
 ## Dùng QR chuyển khoản của bạn
 
@@ -93,6 +104,7 @@ Dùng `PAYMENT_MODE=mock` khi kiểm thử. Ngân hàng, MoMo, Visa và QR trong
 | Danh mục và tour | `/admin/categories`, `/admin/tours`. Cập nhật tour, ảnh theo URL, lịch trình, lịch khởi hành và giá từng nhóm. |
 | Khuyến mãi | `/admin/promotions`. Tạo mã, giới hạn thời gian, mức giảm, trần và số lần sử dụng. |
 | Hồ sơ và nội dung | `/admin/company`, `/admin/articles`. Hồ sơ dùng hàng `company_profile.id=1`. Bài viết slug `policy-uu-dai` cấp nội dung cho trang ưu đãi. Các slug chính sách được liệt kê ở trang quản lý hồ sơ. |
+| Yêu cầu tư vấn | `/admin/consultations`. Lọc theo chủ đề và trạng thái, trả lời khách, quản lý liên kết và đóng hoặc mở lại phiếu. |
 | Booking và dòng tiền | `/admin/bookings`, `/admin/payments`, `/admin/reports`. Đọc đơn, xử lý hủy, đối soát QR, báo cáo thu/hoàn và xuất CSV. Doanh thu tách giao dịch kiểm thử. |
 | Điều hành và cộng đồng | `/admin/guides`, `/admin/trips`, `/admin/reviews`. Quản lý hướng dẫn viên, chuyến và đánh giá. |
 | Người dùng và hệ thống | `/admin/users`, `/admin/audit-logs`, `/admin/system`. Phân quyền, xem vết thao tác, trạng thái MySQL và metadata sao lưu. |

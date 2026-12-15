@@ -3,8 +3,9 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { Feedback } from '../../components/Feedback';
 import { FormField } from '../../components/FormField';
 import { useResource } from '../../hooks/useResource';
-import { api } from '../../services/api';
-import { consultationTopics } from '../../services/consultation';
+import { useAuth } from '../../hooks/useAuth';
+import { customerApi } from '../../services/api';
+import { buildConsultationThreadPath, consultationTopics } from '../../services/consultation';
 import '../../components/Consultation.css';
 
 /** Dùng chung biểu mẫu cho trang liên hệ, trang dịch vụ và lời mời tư vấn từ chi tiết tour. */
@@ -19,12 +20,14 @@ export function ConsultationForm({ topic }) {
 
 function ConsultationFields({ topic, tourId }) {
   const tour = useResource(tourId ? '/tours/' + tourId : null);
+  const { loading: checkingSession } = useAuth();
   const [selectedTopic, setSelectedTopic] = useState(topic);
   const [state, setState] = useState({});
   const today = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
 
   async function submit(event) {
     event.preventDefault();
+    if (state.saving) return;
     const form = event.currentTarget;
     const values = Object.fromEntries(new FormData(form));
     if (!values.phone.trim() && !values.email.trim()) {
@@ -33,7 +36,7 @@ function ConsultationFields({ topic, tourId }) {
     }
     setState({ saving: true });
     try {
-      await api.post('/consultations', {
+      const { data } = await customerApi.post('/consultations', {
         ...values,
         consent: values.consent === 'on',
         group_size: values.group_size ? Number(values.group_size) : null,
@@ -41,11 +44,13 @@ function ConsultationFields({ topic, tourId }) {
       });
       form.reset();
       setSelectedTopic(topic);
-      setState({ success: 'Đã nhận yêu cầu. Công ty sẽ phản hồi qua thông tin liên hệ bạn cung cấp.' });
+      setState({ receipt: data });
     } catch (error) {
       setState({ error: error.message });
     }
   }
+
+  if (state.receipt) return <ConsultationReceipt receipt={state.receipt} onStartAgain={() => setState({})} />;
 
   return <section className="panel" aria-labelledby="consultation-heading">
     <h2 id="consultation-heading">Gửi yêu cầu tư vấn</h2>
@@ -53,7 +58,7 @@ function ConsultationFields({ topic, tourId }) {
     {tourId && tour.error && <p className="muted">Tour đã chọn hiện chưa mở. Bạn vẫn có thể gửi yêu cầu cho điểm đến này.</p>}
     <Feedback {...state} />
     <form onSubmit={submit}>
-      <fieldset className="consultation-fields" disabled={state.saving || Boolean(tourId && tour.loading)}>
+      <fieldset className="consultation-fields" disabled={state.saving || checkingSession || Boolean(tourId && tour.loading)}>
         <div className="form-grid">
           <FormField label="Chủ đề" name="topic" as="select" value={selectedTopic} onChange={event => setSelectedTopic(event.target.value)} required>
             {Object.entries(consultationTopics).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
@@ -76,5 +81,37 @@ function ConsultationFields({ topic, tourId }) {
         <button className="button" type="submit">{state.saving ? 'Đang gửi…' : 'Gửi yêu cầu'}</button>
       </fieldset>
     </form>
+  </section>;
+}
+
+function ConsultationReceipt({ receipt, onStartAgain }) {
+  const [copyResult, setCopyResult] = useState('');
+  const saved = receipt.saved_to_account === true;
+  const path = buildConsultationThreadPath(receipt.id, saved ? undefined : receipt.access_key);
+  const url = new URL(path, window.location.origin).href;
+
+  async function copyLink() {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopyResult('copied');
+    } catch {
+      setCopyResult('manual');
+    }
+  }
+
+  return <section className="panel" aria-labelledby="consultation-receipt-heading">
+    <h2 id="consultation-receipt-heading">Đã nhận yêu cầu tư vấn</h2>
+    <p role="status">{saved
+      ? 'Phiếu đã được lưu vào tài khoản. Khi có phản hồi, bạn có thể mở lại cuộc trao đổi từ mục Thông báo.'
+      : 'Lưu liên kết riêng để quay lại xem phản hồi và nhắn thêm cho nhân viên.'}</p>
+    {!saved && <p className="muted">Hãy giữ liên kết cho riêng bạn. Bạn có thể lưu phiếu vào tài khoản ngay trong cuộc trao đổi.</p>}
+    <div className="button-row">
+      <Link className="button" to={path}>Mở cuộc trao đổi</Link>
+      {saved ? <Link className="button secondary" to="/notifications">Thông báo</Link>
+        : <button className="button secondary" type="button" onClick={copyLink}>Sao chép liên kết</button>}
+      <button className="text-button" type="button" onClick={onStartAgain}>Gửi yêu cầu khác</button>
+    </div>
+    {copyResult === 'copied' && <Feedback success="Đã sao chép liên kết." />}
+    {copyResult === 'manual' && <div className="section-spacer"><FormField label="Chọn và sao chép liên kết" value={url} onFocus={event => event.target.select()} readOnly /></div>}
   </section>;
 }

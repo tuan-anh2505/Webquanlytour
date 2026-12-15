@@ -24,6 +24,13 @@ async function enqueue(connection, userId, event) {
 const Notification = {
   enqueue,
 
+  /** Thông báo trong tài khoản, không gửi email hoặc lưu mã truy cập tư vấn. */
+  async consultationReply(connection, customerId, requestId) {
+    await connection.query(`INSERT INTO notifications (user_id,type,title,message,link_url)
+      SELECT id,'support.consultation.reply',?,?,? FROM users WHERE id=? AND role='customer' AND status='active'`,
+    ['Có phản hồi tư vấn', 'Nhân viên đã trả lời yêu cầu của bạn. Mở cuộc trao đổi để xem và nhắn tiếp.', `/tu-van/${requestId}`, customerId]);
+  },
+
   /** Hàng đợi chỉ giữ thông tin để tạo khôi phục khi gửi, không lưu liên kết hoặc email. */
   async queuePasswordReset(account, { credentialVersion, expiresAt }) {
     const payload = JSON.stringify({ purpose: 'password-reset', credentialVersion, expiresAt, attempts: 0 });

@@ -24,20 +24,27 @@ function endpoint(path, portal) {
 /** Gửi JSON với token đúng phạm vi và báo lỗi phiên riêng, không ghi JWT vào log. */
 async function request(path, { method = 'GET', body, signal, headers = {}, responseType = 'json', withSession = true } = {}, portal = 'customer') {
   const token = withSession ? getToken(portal) : null;
+  const streaming = responseType === 'event-stream';
   // Chỉ nhận header nghiệp vụ đã biết; caller không thể ghi đè Authorization để trộn hai phiên.
   const idempotencyKey = Object.entries(headers).find(([key]) => key.toLowerCase() === 'idempotency-key')?.[1];
   const response = await fetch(endpoint(path, portal), {
     method, signal,
-    headers: { Accept: 'application/json', ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...(typeof idempotencyKey === 'string' ? { 'Idempotency-Key': idempotencyKey } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    headers: { Accept: streaming ? 'text/event-stream' : 'application/json', ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...(typeof idempotencyKey === 'string' ? { 'Idempotency-Key': idempotencyKey } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
   });
   if (response.ok && responseType === 'blob') return response.blob();
+  if (response.ok && streaming) {
+    if (response.body && /^text\/event-stream(?:\s*;|$)/i.test(response.headers.get('Content-Type'))) return response.body;
+    await response.body?.cancel();
+    throw new Error('Máy chủ chưa mở được kết nối trực tiếp.');
+  }
   const json = await response.json().catch(() => ({}));
   if (!response.ok) {
     if (response.status === 401 && token) window.dispatchEvent(new Event(`auth:expired:${portal}`));
     const error = new Error(json.message || `Không thể xử lý yêu cầu (${response.status}).`);
     error.status = response.status;
     error.errors = json.errors;
+    if (streaming && response.status === 429) error.retryAfterMs = Number(response.headers.get('Retry-After')) * 1000;
     throw error;
   }
   return json;
@@ -48,6 +55,7 @@ function createClient(portal) {
   return {
     get: (path, options) => request(path, options, portal),
     download: (path, options = {}) => request(path, { ...options, responseType: 'blob' }, portal),
+    stream: (path, options = {}) => request(path, { ...options, responseType: 'event-stream' }, portal),
     post: (path, body, options = {}) => request(path, { ...options, method: 'POST', body }, portal),
     patch: (path, body, options = {}) => request(path, { ...options, method: 'PATCH', body }, portal),
     put: (path, body, options = {}) => request(path, { ...options, method: 'PUT', body }, portal),

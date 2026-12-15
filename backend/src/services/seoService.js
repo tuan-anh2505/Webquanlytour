@@ -14,6 +14,7 @@ const companyPages = new Map([
   ['/gioi-thieu', 'Giới thiệu doanh nghiệp'], ['/lien-he', 'Liên hệ tư vấn'],
   ['/dich-vu/combo', 'Tư vấn combo du lịch'], ['/dich-vu/visa', 'Tư vấn visa']
 ]);
+const privateConsultationPath = /^\/tu-van\/[1-9]\d{0,19}\/?$/;
 const policySlugs = new Set(['dat-tour', 'hoan-huy', 'thanh-toan', 'dieu-khoan', 'bao-mat']);
 function managedPageSlug(route) {
   if (route === '/uu-dai') return 'policy-uu-dai';
@@ -69,7 +70,11 @@ async function metadata(route) {
     result.index = true;
     result.content = `<article><h1>${escape(article.title)}</h1><p>${escape(article.summary || '')}</p>${articleBody(article.content)}</article>`;
     result.data = { '@context': 'https://schema.org', '@type': 'Article', headline: article.title, description: result.description, mainEntityOfPage: result.canonical, author: { '@type': 'Person', name: article.author_name }, ...(article.cover_image_url ? { image: article.cover_image_url } : {}), ...(article.published_at ? { datePublished: article.published_at.replace(' ', 'T') + '+07:00' } : {}) };
-  } else if (route === '/articles') result.title = `Tin tức & cẩm nang | ${name}`;
+  } else if (route === '/articles') {
+    result.title = `Tin tức & cẩm nang | ${name}`;
+  } else if (privateConsultationPath.test(route)) {
+    result.title = `Trao đổi tư vấn | ${name}`;
+  }
   return result;
 }
 
@@ -107,8 +112,9 @@ function attach(app) {
     try {
       const template = await fs.readFile(path.join(dist, 'index.html'), 'utf8');
       const meta = await metadata(req.path);
-      const known = meta.index || managedPageSlug(req.path) || ['/search','/image-credits'].includes(req.path) || /^\/(login|register|forgot-password|reset-password|account|bookings|booking|payments|admin|operations|wishlist|notifications)(\/|$)/.test(req.path);
-      if (req.path === '/reset-password') res.set('Referrer-Policy', 'no-referrer');
+      const isPrivateConsultation = privateConsultationPath.test(req.path);
+      const known = meta.index || managedPageSlug(req.path) || isPrivateConsultation || ['/search','/image-credits'].includes(req.path) || /^\/(login|register|forgot-password|reset-password|account|bookings|booking|payments|admin|operations|wishlist|notifications)(\/|$)/.test(req.path);
+      if (req.path === '/reset-password' || isPrivateConsultation) res.set('Referrer-Policy', 'no-referrer');
       res.status(known ? 200 : 404).type('html').send(render(template, meta));
     } catch (error) { next(error); }
   });
